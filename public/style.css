@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #242c25;
+}
+body {
+  max-width: 58rem;
+  margin: 0 auto;
+  padding: 1rem;
+  background: #f7f8f4;
+}
+header {
+  border-bottom: 1px solid #9bb6a1;
+  padding-bottom: 1rem;
+}
+h1 {
+  color: #205833;
+}
+nav,
+form,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+form {
+  margin: 0.75rem 0;
+}
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+input,
+select,
+button,
+textarea {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+}
+a {
+  color: #205833;
+}
+article {
+  background: white;
+  padding: 0.75rem 1rem;
+  border: 1px solid #d2ded0;
+  margin: 0.75rem 0;
+}
+#notice {
+  color: #8b230d;
+  min-height: 1.5em;
+}
+
+.watch-form {
+  align-items: start;
+}
+
+.watch-form textarea {
+  width: min(24rem, 100%);
+  box-sizing: border-box;
+}

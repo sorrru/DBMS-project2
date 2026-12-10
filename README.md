@@ -1,0 +1,79 @@
+# 新豆瓣 · DBMS 大作业二
+
+电影评分与兴趣社区课程项目。Node.js 24 + Express + PostgreSQL 17，使用原生 HTML/JS 演示。功能包括作品搜索与标签筛选、演职员展示、观影日记、评分、短评、片单和关注动态。
+
+## 本地启动
+
+需要 Node.js 24、npm、Docker 和 Docker Compose。从本目录执行：
+
+```sh
+cp .env.example .env
+npm ci
+docker compose up -d --wait postgres
+npm run db:init
+npm run db:import
+npm start
+```
+
+浏览器打开 [本地演示](http://127.0.0.1:3000)。网页与数据库默认只监听本机。用已有 PostgreSQL 时，先创建一个空数据库并配置 `DATABASE_URL`，确保建表账户能启用 `pg_trgm`。`db:init` 用于空库，已有库重启时跳过该步骤。导入通过来源键去重，支持再次执行。停止演示服务时按 Ctrl+C。用 `docker compose stop postgres` 停止数据库可以保留数据。
+
+浏览作品和片单无需登录。电影列表、片名搜索和标签筛选均为每页 24 部，翻页时保留筛选条件。注册两个用户并登录后可分别演示发表短评、点赞、关注和动态。「用户」页默认只显示自己的账号。输入对方的数字 ID 精确查找后，可在结果中关注或取关。关注和粉丝名单默认折叠，可按需展开。自己的 ID 可在账号页查看。作品页的「记录观影」一次保存日期、重看标记和选填的星级、短评。已填短评公开展示，留空星级不会覆盖现有评分。保存一次观影时自动标记为「看过」。「我的记录」按电影归并状态、评分、短评和观影日记，点电影标题即可编辑。「清除状态和记录」会一并清除当前账号对该电影的状态、日记、评分和短评。首次启动站内评分为零，详情同时展示已采集的豆瓣 10 分制来源数据。
+
+### 升级已按旧版建表的数据库
+
+停止旧版本应用并备份数据库，再执行：
+
+```sh
+npm run db:migrate
+npm run db:import
+npm start
+```
+
+迁移在一个事务内完成，保留已有作品、用户行为、片单及两类点赞。新建数据库直接运行 `db:init`，无需执行旧库迁移。
+
+## 数据采集
+
+本地启动可直接导入已清洗的 [200 部电影](data/movies.json)。片名、年代、导演、标签、初始评分和可用的榜单摘语来自 [豆瓣电影 Top 250](https://movie.douban.com/top250) 的前八个公开分页。每部电影至少有一条公开短评摘录。
+
+- 已浏览器核对的 10 部电影保留原有简介和两条短评摘录。其余作品的简介从公开教育用 [Douban Movie Dataset（2025）](https://github.com/dengfuping/douban-movies-spider/blob/main/data/DATASET.md#license) 按作品 ID 匹配并保留简短节选。
+- 149 部影片的短评摘录来自 [iphysresearch 的公开历史短评快照](https://github.com/iphysresearch/TOP250movie_douban/tree/master/douban_movie/data)（[BSD 2-Clause，Copyright © 2018 土豆](data/LICENSE-TOP250movie_douban.txt)）。另有 41 部在豆瓣公开短评页补采。清洗文件保留原始短评链接与小段文本。摘语和实际短评分别标为 `top250_quote` 和 `short_comment`。
+- 清洗从榜单取首个发行年份并去掉地区或重映标记，将多标签、多人导演规范化。补充快照中只保留导入所需的简介、演职员和短评摘录等字段。榜单排序和评分会变化，仓库文件保留采集日的值。
+
+```sh
+npm run data:collect
+npm run db:import
+```
+
+采集脚本依次读取八个分页，并按豆瓣作品 ID 合并 [目录补充数据](data/catalog-supplements.json) 和 [原 10 部浏览器样本](data/browser-samples.json)。若榜单结构变化导致无法解析，或新上榜的作品缺少具名简介来源，脚本会报错并保留现有清洗数据。
+
+也可使用已保存的榜单 HTML 目录离线重建清洗文件，命名从 `top250-0.html` 至 `top250-175.html`，编号以 25 为步长。
+
+```sh
+npm run data:collect -- /path/to/top250-pages YYYY-MM-DD /path/to/optional-details
+```
+
+第三个参数可省略。详情文件命名为 `<豆瓣作品ID>.html`，短评文件命名为 `<豆瓣作品ID>-comments.html`。传入单个榜单 HTML 时，只重建原先的小样本，输出到 `data/movies-sample.json`。正式导入使用 `data/movies.json`。
+
+## 测试
+
+首次创建测试库：
+
+```sh
+docker compose exec -T postgres createdb -U douban douban_test
+```
+
+运行集成测试：
+
+```sh
+TEST_DATABASE_URL=postgres://douban:local_douban_dev@127.0.0.1:55432/douban_test npm test
+```
+
+测试要求数据库名称以 `_test` 结尾，每次在随机命名的隔离 schema 建表、导入和测试，结束后清理此次 schema。详情见 [测试记录](docs/TEST_RESULTS.md)。
+
+## 交付材料
+
+- [作业待办](DOUBAN_TODO.md)
+- [课程约束与 AI 日志模板](DOUBAN_REQUIREMENTS.md)
+- [数据库设计与 ER 图](docs/DATABASE_DESIGN.md)
+- [AI 使用日志](docs/AI_USAGE_LOG.md)
+- [项目完成报告与核心 API](docs/PROJECT_REPORT.md)

@@ -1,0 +1,862 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { after, before, test } from "node:test";
+import { createApp } from "../src/app.js";
+import { createPool } from "../src/db.js";
+import { importMovies } from "../src/import-movies.js";
+
+const connection = process.env.TEST_DATABASE_URL;
+if (!connection || !new URL(connection).pathname.endsWith("_test")) {
+  throw new Error(
+    "TEST_DATABASE_URL 必须指向名称以 _test 结尾的 PostgreSQL 测试库",
+  );
+}
+
+const schema = `test_${randomBytes(6).toString("hex")}`;
+const admin = createPool(connection);
+const testConnection = new URL(connection);
+testConnection.searchParams.set("options", `-c search_path=${schema},public`);
+const pool = createPool(testConnection.href);
+const movies = JSON.parse(
+  await readFile(new URL("../data/movies.json", import.meta.url)),
+);
+let server;
+let origin;
+let alice;
+let bob;
+let work;
+let otherWork;
+let review;
+const password = "sample-password-83";
+
+async function request(
+  path,
+  { method = "GET", cookie, body, status = 200, headers: extra = {} } = {},
+) {
+  const headers = { ...extra };
+  if (cookie) headers.Cookie = cookie;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(`${origin}/api${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const payload = response.status === 204 ? null : await response.json();
+  assert.equal(
+    response.status,
+    status,
+    `${method} ${path}: ${JSON.stringify(payload)}`,
+  );
+  return {
+    payload,
+    cookie: response.headers.get("set-cookie")?.split(";", 1)[0],
+  };
+}
+
+async function register(username) {
+  const { payload } = await request("/auth/register", {
+    method: "POST",
+    status: 201,
+    body: { username, password, nickname: username },
+  });
+  assert.equal(payload.password_hash, undefined);
+  const { cookie } = await request("/auth/login", {
+    method: "POST",
+    body: { username, password },
+  });
+  assert.ok(cookie);
+  return { id: payload.id, cookie };
+}
+
+const asAlice = (path, options = {}) =>
+  request(path, { ...options, cookie: alice.cookie });
+const asBob = (path, options = {}) =>
+  request(path, { ...options, cookie: bob.cookie });
+
+before(async () => {
+  await admin.query("CREATE EXTENSION IF NOT EXISTS pg_trgm");
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  await pool.query(
+    await readFile(new URL("../schema.sql", import.meta.url), "utf8"),
+  );
+  await importMovies(pool, movies);
+  await importMovies(pool, movies);
+  server = createApp(pool).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  origin = `http://127.0.0.1:${server.address().port}`;
+  const { payload } = await request("/works");
+  [work, otherWork] = payload;
+});
+
+after(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
+  await pool.end();
+  await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+  await admin.end();
+});
+
+test("空库建表与重复导入，作品、来源短文、标签关联可查且不重复", async () => {
+  const {
+    rows: [counts],
+  } = await pool.query(
+    `SELECT
+       (SELECT count(*)::int FROM works) AS works,
+       (SELECT count(DISTINCT work_id)::int FROM imported_quotes WHERE source_kind = 'short_comment') AS works_with_short_comments,
+       (SELECT count(*)::int FROM imported_quotes) AS reviews,
+       (SELECT count(*)::int FROM work_tags) AS work_tags`,
+  );
+  assert.deepEqual(counts, {
+    works: movies.length,
+    works_with_short_comments: movies.length,
+    reviews: movies.reduce((total, movie) => total + movie.reviews.length, 0),
+    work_tags: movies.reduce((total, movie) => total + movie.tags.length, 0),
+  });
+  assert.equal(movies.length, 200);
+  const { payload } = await request(`/works/${work.id}`);
+  assert.equal(payload.rating_count, 0);
+  assert.equal(payload.average_rating, null);
+  assert.deepEqual(payload.star_counts, [0, 0, 0, 0, 0]);
+  assert.ok(payload.source_rating > 0);
+  const importedWork = movies.find(
+    (movie) => movie.sourceUrl === payload.source_url,
+  );
+  assert.equal(payload.collected_on, importedWork.collectedOn);
+  assert.equal(payload.synopsis_origin, importedWork.synopsisOrigin);
+  assert.ok(
+    payload.imported_quotes.some(
+      (review) => review.source_kind === "short_comment",
+    ),
+  );
+  assert.deepEqual(payload.reviews, []);
+  assert.ok(payload.credits.some((credit) => credit.role === "actor"));
+});
+
+test("游客搜索与标签筛选，静态演示页面可访问", async () => {
+  const { payload: matches } = await request(
+    "/works?q=" + encodeURIComponent(work.title),
+  );
+  assert.deepEqual(
+    matches.map((row) => row.id),
+    [work.id],
+  );
+  const { payload: tags } = await request("/tags");
+  const tag = tags.find((row) => work.tags.includes(row.name));
+  const { payload: filtered } = await request(`/works?tag=${tag.id}`);
+  assert.ok(filtered.some((row) => row.id === work.id));
+  assert.ok(filtered.every((row) => row.tags.includes(tag.name)));
+  assert.deepEqual((await request("/works?q=%25")).payload, []);
+  assert.match(await (await fetch(origin)).text(), /<title>新豆瓣<\/title>/);
+  assert.equal((await fetch(`${origin}/app.js`)).status, 200);
+});
+
+test("注册、登录、退出并验证会话和状态权限", async () => {
+  alice = await register("alice");
+  bob = await register("bob");
+  await request("/auth/register", {
+    method: "POST",
+    status: 409,
+    body: { username: "ALICE", password, nickname: "重复" },
+  });
+  await request("/auth/login", {
+    method: "POST",
+    status: 401,
+    body: { username: "alice", password: "incorrect-83" },
+  });
+  await request("/me", { status: 401 });
+  const result = await asAlice("/auth/session");
+  assert.equal(result.payload.username, "alice");
+  await asAlice(`/works/${work.id}/status`, {
+    method: "PUT",
+    body: { status: "want" },
+    status: 204,
+  });
+  assert.equal((await asAlice("/me")).payload.statuses[0].status, "want");
+  assert.equal((await asBob("/me")).payload.statuses.length, 0);
+  const temp = await register("temp_user");
+  await request("/auth/logout", {
+    method: "POST",
+    cookie: temp.cookie,
+    status: 204,
+  });
+  assert.equal(
+    (await request("/auth/session", { cookie: temp.cookie })).payload,
+    null,
+  );
+  await asAlice(`/works/${work.id}/status`, {
+    method: "DELETE",
+    status: 403,
+    headers: { Origin: "https://example.test" },
+  });
+});
+
+test("评分的发表、修改和删除即时反映在统计与榜单", async () => {
+  const path = `/works/${work.id}/rating`;
+  await asAlice(path, { method: "POST", body: { stars: 5 }, status: 201 });
+  await asAlice(path, { method: "POST", body: { stars: 5 }, status: 409 });
+  await asBob(path, { method: "POST", body: { stars: 3 }, status: 201 });
+  await asBob(`/works/${otherWork.id}/rating`, {
+    method: "POST",
+    body: { stars: 3 },
+    status: 201,
+  });
+  const check = async (average, count, distribution) => {
+    const { payload } = await request(`/works/${work.id}`);
+    assert.deepEqual(
+      [payload.average_rating, payload.rating_count, payload.star_counts],
+      [average, count, distribution],
+    );
+  };
+  await check(4, 2, [0, 0, 1, 0, 1]);
+  assert.equal((await request("/ranking")).payload[0].id, work.id);
+  await asAlice(path, { method: "PATCH", body: { stars: 2 } });
+  await check(2.5, 2, [0, 1, 1, 0, 0]);
+  assert.equal((await request("/ranking")).payload[0].id, otherWork.id);
+  await asBob(path, { method: "DELETE", status: 204 });
+  await check(2, 1, [0, 1, 0, 0, 0]);
+  await asAlice(path, { method: "PATCH", body: { stars: 6 }, status: 400 });
+});
+
+test("短评增改删、所有权、点赞计数和级联删除", async () => {
+  const path = `/works/${work.id}/reviews`;
+  review = (
+    await asAlice(path, {
+      method: "POST",
+      status: 201,
+      body: { body: "第一条短评" },
+    })
+  ).payload;
+  const target = `/reviews/${review.id}`;
+  await asBob(target, { method: "PATCH", body: { body: "越权" }, status: 404 });
+  await asAlice(target, { method: "PATCH", body: { body: "已修改" } });
+  assert.equal((await asAlice("/me")).payload.reviews[0].body, "已修改");
+  await asAlice(`${target}/likes`, { method: "POST", status: 400 });
+  await asBob(`${target}/likes`, { method: "POST", status: 204 });
+  await asBob(`${target}/likes`, { method: "POST", status: 409 });
+  const likes = async () =>
+    (await asBob(`/works/${work.id}`)).payload.reviews.find(
+      (row) => row.id === review.id,
+    );
+  assert.deepEqual(
+    [(await likes()).like_count, (await likes()).liked],
+    [1, true],
+  );
+  await asBob(`${target}/likes`, { method: "DELETE", status: 204 });
+  assert.deepEqual(
+    [(await likes()).like_count, (await likes()).liked],
+    [0, false],
+  );
+  await asBob(`${target}/likes`, { method: "POST", status: 204 });
+});
+
+test("片单创建、推荐语、公众查看、权限及条目删除", async () => {
+  const { payload: list } = await asAlice("/collections", {
+    method: "POST",
+    status: 201,
+    body: { name: "周末电影", description: "两部电影" },
+  });
+  const path = `/collections/${list.id}`;
+  await asAlice(`${path}/works/${work.id}`, {
+    method: "PUT",
+    status: 204,
+    body: { recommendation: "周六" },
+  });
+  await asAlice(`${path}/works/${otherWork.id}`, {
+    method: "PUT",
+    status: 204,
+  });
+  await asBob(`${path}/works/${work.id}`, { method: "DELETE", status: 404 });
+  assert.equal((await request(path)).payload.works.length, 2);
+  assert.equal(
+    (await request(path)).payload.works.find((item) => item.work_id === work.id)
+      .recommendation,
+    "周六",
+  );
+  assert.equal((await asAlice("/me")).payload.collections[0].id, list.id);
+  await asAlice(`${path}/works/${work.id}`, { method: "DELETE", status: 204 });
+  await asAlice(path, { method: "DELETE", status: 204 });
+  await request(path, { status: 404 });
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT * FROM collection_works WHERE collection_id = $1",
+        [list.id],
+      )
+    ).rowCount,
+    0,
+  );
+});
+
+test("用户页默认仅显示本人，按 ID 精确搜索返回公开资料", async () => {
+  const path = `/users?id=${alice.id}`;
+  assert.deepEqual((await request(path)).payload, [
+    { id: alice.id, username: "alice", nickname: "alice" },
+  ]);
+  assert.deepEqual((await request("/users?id=2147483647")).payload, []);
+  await request("/users?id=abc", { status: 400 });
+  await request("/users?id=0", { status: 400 });
+  await request("/users?id=2147483648", { status: 400 });
+  assert.deepEqual((await request("/users")).payload, []);
+  assert.deepEqual((await asBob("/users")).payload, [
+    { id: bob.id, username: "bob", nickname: "bob" },
+  ]);
+  assert.deepEqual((await asAlice("/users")).payload, [
+    { id: alice.id, username: "alice", nickname: "alice" },
+  ]);
+});
+
+test("从 ID 搜索结果关注、查看粉丝与动态以及取关", async () => {
+  const {
+    payload: [target],
+  } = await asBob(`/users?id=${alice.id}`);
+  const path = `/users/${target.id}/follow`;
+  await asAlice(path, { method: "POST", status: 400 });
+  await asBob(path, { method: "POST", status: 204 });
+  await asBob(path, { method: "POST", status: 409 });
+  assert.equal(
+    (await asBob("/me/connections")).payload.following[0].id,
+    alice.id,
+  );
+  assert.equal(
+    (await asAlice("/me/connections")).payload.followers[0].id,
+    bob.id,
+  );
+  const { payload } = await asBob("/me/feed");
+  assert.deepEqual(
+    new Set(payload.map((event) => event.kind)),
+    new Set(["rating", "review"]),
+  );
+  assert.ok(payload.every((event) => event.user_id === alice.id));
+  await asBob(path, { method: "DELETE", status: 204 });
+  assert.deepEqual((await asBob("/me/feed")).payload, []);
+});
+
+test("直接 SQL 拒绝重复评分、非法分值、重复点赞、重复关注和自关注", async () => {
+  await assert.rejects(
+    pool.query("INSERT INTO ratings VALUES ($1, $2, 5)", [alice.id, work.id]),
+    { code: "23505" },
+  );
+  await assert.rejects(
+    pool.query("INSERT INTO ratings VALUES ($1, $2, $3)", [
+      alice.id,
+      otherWork.id,
+      "2.5",
+    ]),
+    { code: "22P02" },
+  );
+  await asAlice(`/works/${work.id}/rating`, {
+    method: "PATCH",
+    status: 400,
+    body: { stars: 2.5 },
+  });
+  await assert.rejects(
+    pool.query("INSERT INTO ratings VALUES ($1, $2, 6)", [
+      alice.id,
+      otherWork.id,
+    ]),
+    { code: "23514" },
+  );
+  await assert.rejects(
+    pool.query("INSERT INTO review_likes VALUES ($1, $2)", [review.id, bob.id]),
+    { code: "23505" },
+  );
+  await assert.rejects(
+    pool.query("INSERT INTO review_likes VALUES ($1, $2)", [
+      review.id,
+      alice.id,
+    ]),
+    { code: "23514", constraint: "review_likes_no_self_like" },
+  );
+  await assert.rejects(
+    pool.query("UPDATE reviews SET user_id = $2 WHERE id = $1", [
+      review.id,
+      bob.id,
+    ]),
+    { code: "23514", constraint: "reviews_immutable_author" },
+  );
+  await pool.query("INSERT INTO follows VALUES ($1, $2)", [bob.id, alice.id]);
+  await assert.rejects(
+    pool.query("INSERT INTO follows VALUES ($1, $2)", [bob.id, alice.id]),
+    { code: "23505" },
+  );
+  await assert.rejects(
+    pool.query("INSERT INTO follows VALUES ($1, $1)", [alice.id]),
+    { code: "23514" },
+  );
+  await asAlice(`/reviews/${review.id}`, { method: "DELETE", status: 204 });
+  assert.equal(
+    (
+      await pool.query("SELECT 1 FROM review_likes WHERE review_id = $1", [
+        review.id,
+      ])
+    ).rowCount,
+    0,
+  );
+});
+
+test("并发重复评分只增加一条记录", async () => {
+  const responses = await Promise.all(
+    [4, 5].map((stars) =>
+      fetch(`${origin}/api/works/${otherWork.id}/rating`, {
+        method: "POST",
+        headers: { Cookie: alice.cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ stars }),
+      }),
+    ),
+  );
+  assert.deepEqual(
+    responses.map((response) => response.status).sort(),
+    [201, 409],
+  );
+  const result = await request(`/works/${otherWork.id}`);
+  assert.equal(result.payload.rating_count, 2);
+});
+
+test("演职员支持同名不同人、多人导演及导入摘录点赞", async () => {
+  const director = work.credits.find((credit) => credit.role === "director");
+  const {
+    rows: [person],
+  } = await pool.query(
+    "INSERT INTO people (person_key, name) VALUES ('another:director', $1) RETURNING id",
+    [director.name],
+  );
+  await pool.query("INSERT INTO work_credits VALUES ($1, $2, 'director')", [
+    work.id,
+    person.id,
+  ]);
+  const detail = (await asAlice(`/works/${work.id}`)).payload;
+  const directors = detail.credits.filter(
+    (credit) => credit.role === "director",
+  );
+  assert.equal(directors.length, 2);
+  assert.equal(new Set(directors.map((credit) => credit.person_id)).size, 2);
+
+  const quote = detail.imported_quotes[0];
+  const path = `/imported-quotes/${quote.id}/likes`;
+  await asAlice(path, { method: "POST", status: 204 });
+  await asAlice(path, { method: "POST", status: 409 });
+  const liked = (
+    await asAlice(`/works/${work.id}`)
+  ).payload.imported_quotes.find((entry) => entry.id === quote.id);
+  assert.equal(liked.like_count, 1);
+  assert.equal(liked.liked, true);
+  await asAlice(path, { method: "DELETE", status: 204 });
+});
+
+test("观影日记支持日期、重看、多次记录和所有权", async () => {
+  const path = `/works/${work.id}/watch-logs`;
+  await asAlice(path, {
+    method: "POST",
+    status: 400,
+    body: { watched_on: "2026-02-30" },
+  });
+  const first = (
+    await asAlice(path, {
+      method: "POST",
+      status: 201,
+      body: { watched_on: "2026-12-10" },
+    })
+  ).payload;
+  const second = (
+    await asAlice(path, {
+      method: "POST",
+      status: 201,
+      body: { watched_on: "2026-12-10", is_rewatch: true },
+    })
+  ).payload;
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.is_rewatch, false);
+  assert.equal(second.is_rewatch, true);
+  assert.deepEqual((await asBob("/me")).payload.watch_logs, []);
+  const entry = `/watch-logs/${first.id}`;
+  await asBob(entry, {
+    method: "PATCH",
+    status: 404,
+    body: { watched_on: "2026-11-01" },
+  });
+  const updated = (
+    await asAlice(entry, {
+      method: "PATCH",
+      body: { watched_on: "2026-11-01", is_rewatch: true },
+    })
+  ).payload;
+  assert.equal(updated.watched_on, "2026-11-01");
+  assert.deepEqual(
+    (await asAlice("/me")).payload.watch_logs.map((row) => row.id),
+    [second.id, first.id],
+  );
+  await asBob(entry, { method: "DELETE", status: 404 });
+  await asAlice(entry, { method: "DELETE", status: 204 });
+});
+
+test("删除用户级联清理站内短评、点赞和日记，保留导入摘录", async () => {
+  const temp = await register("cascade_user");
+  const { payload: post } = await request(`/works/${work.id}/reviews`, {
+    cookie: temp.cookie,
+    method: "POST",
+    status: 201,
+    body: { body: "删除作者测试" },
+  });
+  await asBob(`/reviews/${post.id}/likes`, { method: "POST", status: 204 });
+  await request(`/works/${work.id}/watch-logs`, {
+    cookie: temp.cookie,
+    method: "POST",
+    status: 201,
+    body: { watched_on: "2026-12-10" },
+  });
+  const { payload: before } = await asAlice(`/works/${work.id}`);
+  await pool.query("DELETE FROM users WHERE id = $1", [temp.id]);
+  const { payload: after } = await asAlice(`/works/${work.id}`);
+  assert.ok(after.reviews.every((entry) => entry.id !== post.id));
+  assert.deepEqual(after.imported_quotes, before.imported_quotes);
+  assert.equal(
+    (
+      await pool.query("SELECT 1 FROM review_likes WHERE review_id = $1", [
+        post.id,
+      ])
+    ).rowCount,
+    0,
+  );
+  assert.equal(
+    (await pool.query("SELECT 1 FROM watch_logs WHERE user_id = $1", [temp.id]))
+      .rowCount,
+    0,
+  );
+});
+
+test("一份观影记录保存选填评分和短评，修改或删除保持关联", async () => {
+  const document = "/works/" + work.id;
+  const create = (values) =>
+    asAlice(document + "/watch-logs", {
+      method: "POST",
+      status: 201,
+      body: { watched_on: "2026-12-10", ...values },
+    });
+  const detail = async () => (await asAlice(document)).payload;
+
+  const full = (await create({ stars: 5, review: "同一次观影的短评" })).payload;
+  assert.equal(full.stars, 5);
+  assert.equal(full.review.body, "同一次观影的短评");
+  const plain = (await create({ stars: null, review: "" })).payload;
+  assert.equal(plain.stars, null);
+  assert.equal(plain.review, null);
+  assert.equal((await detail()).my_stars, 5);
+  assert.equal((await detail()).my_rating_watch_log_id, full.id);
+  const reviewOnly = (await create({ review: "不打星也能评论" })).payload;
+  assert.equal(reviewOnly.stars, null);
+  const ratingOnly = (await create({ stars: 4 })).payload;
+  assert.equal(ratingOnly.review, null);
+  const rated = await detail();
+  assert.equal(rated.my_stars, 4);
+  assert.equal(rated.rating_count, 1);
+  assert.equal(
+    rated.reviews.find((row) => row.id === full.review.id).watch_log_id,
+    full.id,
+  );
+  assert.equal(
+    (await asAlice("/me")).payload.watch_logs.find((row) => row.id === full.id)
+      .stars,
+    5,
+  );
+
+  const preserved = (
+    await asAlice("/watch-logs/" + full.id, {
+      method: "PATCH",
+      body: { watched_on: "2026-12-11" },
+    })
+  ).payload;
+  assert.equal(preserved.review.id, full.review.id);
+  assert.equal(preserved.stars, 5);
+  assert.equal((await detail()).my_stars, 4);
+  await asAlice("/watch-logs/" + full.id, {
+    method: "PATCH",
+    body: { watched_on: "2026-12-11", stars: 5, review: "只修改短评" },
+  });
+  assert.equal((await detail()).my_stars, 4);
+  const cleared = (
+    await asAlice("/watch-logs/" + full.id, {
+      method: "PATCH",
+      body: { watched_on: "2026-12-11", stars: null, review: null },
+    })
+  ).payload;
+  assert.equal(cleared.stars, null);
+  assert.equal(cleared.review, null);
+  assert.equal((await detail()).my_stars, 4);
+
+  await asBob("/reviews/" + reviewOnly.review.id + "/likes", {
+    method: "POST",
+    status: 204,
+  });
+  await asAlice("/watch-logs/" + reviewOnly.id, {
+    method: "DELETE",
+    status: 204,
+  });
+  assert.equal(
+    (
+      await pool.query("SELECT 1 FROM review_likes WHERE review_id = $1", [
+        reviewOnly.review.id,
+      ])
+    ).rowCount,
+    0,
+  );
+  await asAlice("/watch-logs/" + ratingOnly.id, {
+    method: "DELETE",
+    status: 204,
+  });
+  assert.equal((await detail()).my_stars, null);
+  assert.equal((await detail()).rating_count, 0);
+});
+
+test("观影记录保存到一半发生数据库错误时，日记、评分与短评一同回滚", async () => {
+  await asAlice("/works/" + work.id + "/status", {
+    method: "PUT",
+    status: 204,
+    body: { status: "want" },
+  });
+  await pool.query(`
+    CREATE FUNCTION reject_test_body() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'Test rollback' USING ERRCODE = '23514';
+    END;
+    $$;
+    CREATE TRIGGER reject_test_body BEFORE INSERT ON reviews
+      FOR EACH ROW WHEN (NEW.body = '回滚测试') EXECUTE FUNCTION reject_test_body();
+  `);
+  try {
+    const before = (await asAlice("/me")).payload;
+    await asAlice("/works/" + work.id + "/watch-logs", {
+      method: "POST",
+      status: 400,
+      body: { watched_on: "2026-12-10", stars: 3, review: "回滚测试" },
+    });
+    const after = (await asAlice("/me")).payload;
+    assert.deepEqual(after.watch_logs, before.watch_logs);
+    assert.deepEqual(after.ratings, before.ratings);
+    assert.deepEqual(after.reviews, before.reviews);
+    assert.deepEqual(after.statuses, before.statuses);
+  } finally {
+    await pool.query(
+      "DROP TRIGGER reject_test_body ON reviews; DROP FUNCTION reject_test_body()",
+    );
+  }
+});
+
+test("观影后自动标为看过，个人记录按电影聚合所有操作", async () => {
+  const member = await register("grouped_records");
+  const { cookie } = member;
+  const first = `/works/${work.id}`;
+  const second = `/works/${otherWork.id}`;
+  await request(first + "/status", {
+    cookie,
+    method: "PUT",
+    status: 204,
+    body: { status: "watching" },
+  });
+  await request(second + "/reviews", {
+    cookie,
+    method: "POST",
+    status: 201,
+    body: { body: "只有短评的作品" },
+  });
+  const { payload: initial } = await request("/me", { cookie });
+  assert.equal(initial.work_records.length, 2);
+  assert.equal(
+    initial.work_records.find((record) => record.work_id === work.id).status,
+    "watching",
+  );
+
+  await request(first + "/watch-logs", {
+    cookie,
+    method: "POST",
+    status: 201,
+    body: { watched_on: "2026-12-09" },
+  });
+  await request(first + "/watch-logs", {
+    cookie,
+    method: "POST",
+    status: 201,
+    body: {
+      watched_on: "2026-12-10",
+      stars: 4,
+      review: "本次观影短评",
+      is_rewatch: true,
+    },
+  });
+  assert.equal((await request(first, { cookie })).payload.my_status, "watched");
+  const {
+    payload: { work_records: rows },
+  } = await request("/me", { cookie });
+  assert.equal(rows.length, 2);
+  const [watched, reviewOnly] = rows;
+  assert.equal(watched.work_id, work.id);
+  assert.equal(watched.status, "watched");
+  assert.equal(watched.rating.stars, 4);
+  assert.equal(watched.reviews[0].body, "本次观影短评");
+  assert.deepEqual(
+    watched.watch_logs.map((entry) => entry.watched_on),
+    ["2026-12-10", "2026-12-09"],
+  );
+  assert.equal(reviewOnly.work_id, otherWork.id);
+  assert.equal(reviewOnly.status, null);
+  assert.equal(reviewOnly.rating, null);
+  assert.deepEqual(reviewOnly.watch_logs, []);
+});
+
+test("清除状态原子清除同一用户与电影的日记、评分和短评", async () => {
+  const owner = await register("clear_record_owner");
+  const peer = await register("clear_record_peer");
+  const workPath = `/works/${work.id}`;
+  const otherPath = `/works/${otherWork.id}`;
+  const withOwner = (path, options = {}) =>
+    request(path, { cookie: owner.cookie, ...options });
+  const withPeer = (path, options = {}) =>
+    request(path, { cookie: peer.cookie, ...options });
+  const { payload: diary } = await withOwner(workPath + "/watch-logs", {
+    method: "POST",
+    status: 201,
+    body: { watched_on: "2026-12-10", stars: 3, review: "关联短评" },
+  });
+  await withOwner(workPath + "/watch-logs", {
+    method: "POST",
+    status: 201,
+    body: { watched_on: "2026-12-09" },
+  });
+  await withOwner(workPath + "/rating", {
+    method: "PATCH",
+    body: { stars: 2 },
+  });
+  const { payload: separate } = await withOwner(workPath + "/reviews", {
+    method: "POST",
+    status: 201,
+    body: { body: "独立短评" },
+  });
+  for (const review of [diary.review, separate]) {
+    await withPeer(`/reviews/${review.id}/likes`, {
+      method: "POST",
+      status: 204,
+    });
+  }
+  await withPeer(workPath + "/watch-logs", {
+    method: "POST",
+    status: 201,
+    body: { watched_on: "2026-12-10", stars: 5, review: "另一用户的短评" },
+  });
+  await withOwner(otherPath + "/watch-logs", {
+    method: "POST",
+    status: 201,
+    body: { watched_on: "2026-12-10", stars: 4, review: "另一作品的短评" },
+  });
+
+  const before = (await withOwner("/me")).payload;
+  await pool.query(`
+    CREATE FUNCTION reject_test_clear() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'Test clearing rollback' USING ERRCODE = '23514';
+    END;
+    $$;
+    CREATE TRIGGER reject_test_clear BEFORE DELETE ON work_statuses
+      FOR EACH ROW EXECUTE FUNCTION reject_test_clear();
+  `);
+  try {
+    await withOwner(workPath + "/status", { method: "DELETE", status: 400 });
+    assert.deepEqual(
+      (await withOwner("/me")).payload.work_records,
+      before.work_records,
+    );
+  } finally {
+    await pool.query(
+      "DROP TRIGGER reject_test_clear ON work_statuses; DROP FUNCTION reject_test_clear()",
+    );
+  }
+
+  await withOwner(workPath + "/status", { method: "DELETE", status: 204 });
+  await withOwner(workPath + "/status", { method: "DELETE", status: 204 });
+  const { payload: detail } = await withOwner(workPath);
+  assert.equal(detail.my_status, null);
+  assert.equal(detail.my_stars, null);
+  assert.ok(detail.reviews.every((review) => review.user_id !== owner.id));
+  assert.ok(detail.reviews.some((review) => review.user_id === peer.id));
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT 1 FROM review_likes WHERE review_id = ANY($1::int[])",
+        [[diary.review.id, separate.id]],
+      )
+    ).rowCount,
+    0,
+  );
+  const { payload: remaining } = await withOwner("/me");
+  assert.deepEqual(
+    remaining.work_records.map((entry) => entry.work_id),
+    [otherWork.id],
+  );
+  assert.equal(remaining.work_records[0].watch_logs.length, 1);
+  const { payload: peerRecords } = await withPeer("/me");
+  assert.equal(peerRecords.work_records[0].status, "watched");
+  assert.equal(peerRecords.work_records[0].rating.stars, 5);
+  await Promise.all([
+    withOwner(workPath + "/status", { method: "DELETE", status: 204 }),
+    withOwner(workPath + "/watch-logs", {
+      method: "POST",
+      status: 201,
+      body: { watched_on: "2026-12-10", stars: 3, review: "并发写入" },
+    }),
+  ]);
+  const afterRace = (await withOwner("/me")).payload.work_records.find(
+    (record) => record.work_id === work.id,
+  );
+  if (afterRace) {
+    assert.equal(afterRace.status, "watched");
+    assert.equal(afterRace.rating.stars, 3);
+    assert.equal(afterRace.watch_logs.length, 1);
+    assert.equal(afterRace.reviews[0].body, "并发写入");
+  }
+});
+
+test("电影分页对目录、片名搜索和标签使用同一筛选条件与排序", async () => {
+  const { payload: tags } = await request("/tags");
+  const drama = tags.find((tag) => tag.name === "剧情").id;
+  const cases = [{}, { q: "的" }, { tag: drama }, { q: "的", tag: drama }];
+  for (const filters of cases) {
+    const params = new URLSearchParams(filters);
+    const { payload: expected } = await request(`/works?${params}`);
+    assert.ok(expected.length);
+    const seen = [];
+    const pageCount = Math.ceil(expected.length / 24);
+    for (let number = 1; number <= pageCount; number++) {
+      params.set("page", number);
+      const { payload } = await request(`/works?${params}`);
+      assert.equal(payload.total, expected.length);
+      assert.equal(payload.pageSize, 24);
+      assert.equal(payload.totalPages, pageCount);
+      assert.equal(payload.page, number);
+      assert.equal(
+        payload.items.length,
+        Math.min(24, expected.length - (number - 1) * 24),
+      );
+      seen.push(...payload.items.map((item) => item.id));
+    }
+    assert.deepEqual(
+      seen,
+      expected.map((item) => item.id),
+    );
+  }
+
+  const { payload: empty } = await request(
+    "/works?page=2&q=NoMatchingTitle071225",
+  );
+  assert.deepEqual(empty, {
+    total: 0,
+    page: 1,
+    totalPages: 0,
+    pageSize: 24,
+    items: [],
+  });
+  const { payload: clamped } = await request("/works?page=2147483647");
+  assert.equal(clamped.page, clamped.totalPages);
+  assert.equal(clamped.page, 9);
+  assert.equal(clamped.items.length, 8);
+  await request("/works?page=0", { status: 400 });
+  await request("/works?page=1.5", { status: 400 });
+});

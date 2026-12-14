@@ -22,6 +22,9 @@ const pool = createPool(testConnection.href);
 const movies = JSON.parse(
   await readFile(new URL("../data/movies.json", import.meta.url)),
 );
+const creditSnapshot = JSON.parse(
+  await readFile(new URL("../data/credit-snapshot.json", import.meta.url)),
+);
 let server;
 let origin;
 let alice;
@@ -81,8 +84,8 @@ before(async () => {
   await pool.query(
     await readFile(new URL("../schema.sql", import.meta.url), "utf8"),
   );
-  await importMovies(pool, movies);
-  await importMovies(pool, movies);
+  await importMovies(pool, movies, creditSnapshot);
+  await importMovies(pool, movies, creditSnapshot);
   server = createApp(pool).listen(0, "127.0.0.1");
   await once(server, "listening");
   origin = `http://127.0.0.1:${server.address().port}`;
@@ -442,6 +445,47 @@ test("演职员支持同名不同人、多人导演及导入摘录点赞", async
   assert.equal(liked.like_count, 1);
   assert.equal(liked.liked, true);
   await asAlice(path, { method: "DELETE", status: 204 });
+});
+
+test("从 200 部电影的演职员反查人物作品并归并兼任角色", async () => {
+  const { rows } = await pool.query(
+    `SELECT work_id, count(*) FILTER (WHERE role = 'actor')::int AS actors,
+       count(*) FILTER (WHERE role = 'screenwriter')::int AS screenwriters
+     FROM work_credits GROUP BY work_id`,
+  );
+  assert.equal(rows.length, 200);
+  assert.ok(rows.every((row) => row.actors >= 4 && row.screenwriters === 1));
+
+  const {
+    payload: [{ id }],
+  } = await request(`/works?q=${encodeURIComponent("肖申克的救赎")}`);
+  const film = (await request(`/works/${id}`)).payload;
+  assert.equal(film.credits.filter((credit) => credit.role === "actor").length, 5);
+  const director = film.credits.find((credit) => credit.role === "director");
+  const writer = film.credits.find((credit) => credit.role === "screenwriter");
+  assert.equal(writer.person_id, director.person_id);
+
+  const person = (await request(`/people/${director.person_id}`)).payload;
+  assert.equal(person.name, director.name);
+  assert.deepEqual(person.works.filter((work) => work.id === id), [
+    {
+      id,
+      title: film.title,
+      release_year: 1994,
+      roles: ["director", "screenwriter"],
+    },
+  ]);
+
+  const actor = film.credits.find((credit) =>
+    credit.name.startsWith("摩根·弗里曼"),
+  );
+  const filmography = (await request(`/people/${actor.person_id}`)).payload.works;
+  assert.ok(
+    filmography.some((work) => work.id === id && work.roles.includes("actor")),
+  );
+  assert.ok(filmography.length > 1);
+  await request("/people/2147483647", { status: 404 });
+  await request("/people/0", { status: 400 });
 });
 
 test("观影日记支持日期、重看、多次记录和所有权", async () => {

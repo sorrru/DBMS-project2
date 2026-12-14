@@ -11,7 +11,11 @@ try {
             EXISTS (
               SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('watch_logs')
               AND attname = 'stars' AND NOT attisdropped
-            ) AS unified_watch_entries`,
+            ) AS unified_watch_entries,
+            EXISTS (
+              SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('work_credits')
+              AND conname = 'work_credits_supported_role'
+            ) AS screenwriter_credits`,
   );
   if (!version.initialized) throw new Error("空库请先使用 npm run db:init");
 
@@ -19,6 +23,8 @@ try {
   if (!version.normalized) migrations.push("002_normalize_catalog.sql");
   if (!version.unified_watch_entries)
     migrations.push("003_unified_watch_entries.sql");
+  if (!version.screenwriter_credits)
+    migrations.push("004_screenwriter_credits.sql");
 
   for (const file of migrations) {
     const sql = await readFile(

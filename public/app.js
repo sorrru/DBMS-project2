@@ -2,6 +2,7 @@ const root = document.querySelector("#view");
 const notice = document.querySelector("#notice");
 const account = document.querySelector("#account");
 const statusNames = { want: "想看", watching: "在看", watched: "看过" };
+const creditRoles = { director: "导演", actor: "演员", screenwriter: "编剧" };
 let currentUser = null;
 
 function element(tag, ...children) {
@@ -252,25 +253,49 @@ function reviewEditor(review) {
   ];
 }
 
+function workCreditLinks(credits) {
+  const groups = [];
+  for (const [role, label] of Object.entries(creditRoles)) {
+    const people = credits.filter((credit) => credit.role === role);
+    if (!people.length) continue;
+    const row = element("p", `${label}：`);
+    people.forEach((person, index) => {
+      if (index > 0) row.append("、");
+      row.append(link(person.name, `person/${person.person_id}`));
+    });
+    groups.push(row);
+  }
+  return groups;
+}
+
+async function personDetail(view, id) {
+  const person = await api(`/people/${id}`);
+  view.append(element("h2", person.name), element("h3", "站内电影"));
+  if (!person.works.length) {
+    view.append(element("p", "暂无站内电影"));
+    return;
+  }
+  view.append(
+    element(
+      "ul",
+      ...person.works.map((work) =>
+        element(
+          "li",
+          link(work.title, `work/${work.id}`),
+          ` · ${work.release_year} · ${work.roles.map((role) => creditRoles[role]).join("、")}`,
+        ),
+      ),
+    ),
+  );
+}
+
 async function workDetail(view, id) {
   const work = await api(`/works/${id}`);
   view.append(
     element("h2", work.title),
     element("p", `${work.release_year} · ${work.tags.join("、")}`),
     element("p", work.synopsis),
-    ...[
-      ["导演", "director"],
-      ["主演", "actor"],
-    ]
-      .map(([label, role]) => {
-        const names = work.credits
-          .filter((person) => person.role === role)
-          .map((person) => person.name);
-        return names.length
-          ? element("p", `${label}：${names.join("、")}`)
-          : null;
-      })
-      .filter(Boolean),
+    ...workCreditLinks(work.credits),
     element(
       "p",
       `站内平均 ${work.average_rating ?? "暂无评分"}，共 ${work.rating_count} 人；豆瓣来源 ${work.source_rating} / 10`,
@@ -690,6 +715,7 @@ const views = {
   collections,
   collection: collectionDetail,
   people,
+  person: personDetail,
   me,
   record: recordDetail,
   account: accountView,

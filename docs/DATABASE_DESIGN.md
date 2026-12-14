@@ -5,7 +5,7 @@
 ## 业务实体与拆表依据
 
 - **作品与来源。** `works` 保存片名、发行年份和简介。`work_sources` 以作品主键为外键保存一条可选的豆瓣采集快照，包括来源 URL、简介出处、来源评分、人数和采集日。站内统计直接使用站内评分。
-- **演职员。** `people` 保存个人身份，`work_credits` 将同一部作品关联至多名导演和演员，也允许同一人兼任两种角色。同名人员可用不同身份键区分。现有种子采用经清洗的展示名构造身份键，仅覆盖这批样本，后续来源可以使用其独立人物标识。样本只采集了榜单可核对的部分演职员。
+- **演职员。** `people` 保存个人身份，`work_credits` 将同一部作品关联至多名导演、演员和编剧，也允许同一人兼任多个角色。`GET /api/people/:id` 通过人物索引反查站内作品，按作品归并角色。同名人员可用不同身份键区分。种子以清洗后的展示名构造身份键，结合原目录的中英对照名和 200 部电影的演员、编剧快照。独立的同名人物需要来源人物 ID 才能可靠区分。
 - **账户与社区。** 会话有独立生命周期。状态和评分分别用用户与作品的联合主键，站内短评以独立 ID 关联作者和点赞。片单将本体与作品成员拆开，推荐语由片单和作品共同决定。关注是账户间的有向关系。
 - **站内短评与豆瓣摘录。** 保留摘录以满足示例数据要求。站内短评必须有作者并允许本人修改或删除。豆瓣摘录必须有来源，保持只读内容和独立点赞记录，并在详情页单独展示。
 - **观影记录。** 日期必填，重看由用户填写，评分和短评可留空。一次提交在同一事务中保存日记及所填评分、短评，并将当前作品状态更新为「看过」。该自动更新只在新建日记时触发，编辑历史日记保留后来手动修改的状态。日记仅本人查看和编辑，所填短评出现在作品的公开短评区。同一用户可在同一天记录多次观影。
@@ -135,7 +135,7 @@ erDiagram
 | `works`                | `id integer` 主键；`title text` 非空白片名；`release_year integer` 范围 1800–2200；`synopsis text` 非空白简介。                                                                                                                                                         |
 | `work_sources`         | `work_id integer` 主键兼作品外键；`source_url text` 唯一；`synopsis_origin text` 非空白简介出处；`source_rating numeric(3,1)` 范围 0–10；`source_rating_count integer` 非负；`collected_on date` 采集日。                                                               |
 | `people`               | `id integer` 主键；`person_key text` 非空白唯一身份键；`name text` 非空白展示名，可重名。                                                                                                                                                                               |
-| `work_credits`         | `work_id integer` 作品外键、`person_id integer` 人物外键和 `role text` 构成主键，角色限 `director` 或 `actor`。                                                                                                                                                         |
+| `work_credits`         | `work_id integer` 作品外键、`person_id integer` 人物外键和 `role text` 构成主键。`work_credits_supported_role` 将角色限定为 `director`、`actor`、`screenwriter`。 |
 | `tags`                 | `id integer` 主键；`name text` 唯一且非空白。                                                                                                                                                                                                                           |
 | `work_tags`            | `work_id integer` 及 `tag_id integer` 为外键和联合主键。                                                                                                                                                                                                                |
 | `work_statuses`        | `user_id integer`、`work_id integer` 为外键和联合主键；`status text` 取 `want`、`watching` 或 `watched`。                                                                                                                                                               |
@@ -188,7 +188,7 @@ erDiagram
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
 | `works_title_trgm_idx`                                                         | 用 GIN + `pg_trgm` 加速片名子串搜索。短关键词和小表可能仍由优化器选择顺序扫描。 |
 | `work_sources.source_url` 唯一索引、`work_sources.work_id` 主键                | 导入时定位既有作品，并在读取目录时按作品关联来源快照。                          |
-| `work_credits_work_role_idx`、`work_credits_person_idx`                        | 查作品的导演和演员，以及按人物反查作品。                                        |
+| `work_credits_work_role_idx`、`work_credits_person_idx`                        | 查作品的导演、演员和编剧，以及按人物反查作品及角色。                            |
 | `tags.name` 唯一索引、`work_tags_tag_idx` 与联结表主键                         | 标签规范化、按标签找作品、按作品取标签。                                        |
 | `sessions_user_idx`、`sessions_expiry_idx` 与会话主键                          | 会话归属、过期清理、摘要认证。                                                  |
 | `ratings_work_idx`、`ratings_feed_idx`                                         | 按作品聚合及按作者读取评分动态。                                                |

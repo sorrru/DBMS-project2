@@ -1,6 +1,8 @@
+import { catalogCreditAliases, catalogCredits } from "./catalog-credits.js";
 import { transaction } from "./db.js";
 
-export async function importMovies(pool, movies) {
+export async function importMovies(pool, movies, creditSnapshot = {}) {
+  const aliases = catalogCreditAliases(movies);
   await transaction(pool, async (db) => {
     // Serialize imports so simultaneous first imports cannot create two works for one source.
     await db.query("LOCK TABLE work_sources IN SHARE ROW EXCLUSIVE MODE");
@@ -39,7 +41,21 @@ export async function importMovies(pool, movies) {
         ],
       );
 
-      for (const credit of movie.credits) {
+      const { credits, replaced } = catalogCredits(
+        movie,
+        creditSnapshot,
+        aliases,
+      );
+      // Replace old name-based links when the catalog provides a shared identity.
+      for (const credit of replaced) {
+        await db.query(
+          `DELETE FROM work_credits wc USING people p
+           WHERE wc.work_id = $1 AND wc.person_id = p.id
+             AND p.person_key = $2 AND wc.role = $3`,
+          [workId, credit.personKey, credit.role],
+        );
+      }
+      for (const credit of credits) {
         const {
           rows: [person],
         } = await db.query(

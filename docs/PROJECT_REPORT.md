@@ -16,6 +16,7 @@
 | 作品搜索、详情、标签和高分榜     | `GET /api/works?page=&q=&tag=`、`GET /api/works/:id`、`GET /api/tags`、`GET /api/ranking`                                                                                                                                                                       |
 | 状态、评分、短评                 | `PUT/DELETE /api/works/:id/status`、`POST/PATCH/DELETE /api/works/:id/rating`、`POST /api/works/:id/reviews`、`PATCH/DELETE /api/reviews/:id`                                                                                                                   |
 | 观影日记                         | `POST /api/works/:id/watch-logs`、`PATCH/DELETE /api/watch-logs/:id`、`GET /api/me`                                                                                                                                                                             |
+| 演职员与人物主页                 | `GET /api/works/:id` 返回导演、演员和编剧；`GET /api/people/:id` 按电影返回参与角色。 |
 | 片单和成员                       | `GET/POST /api/collections`、`GET/DELETE /api/collections/:id`、`PUT/DELETE /api/collections/:id/works/:workId`                                                                                                                                                 |
 | 点赞、一览、关注、个人记录与动态 | `POST/DELETE /api/reviews/:id/likes`、`POST/DELETE /api/imported-quotes/:id/likes`、`GET /api/users?id=`（按数字 ID 精确查找，省略则仅返回登录者，访客为空）、`POST/DELETE /api/users/:id/follow`、`GET /api/me`、`GET /api/me/connections`、`GET /api/me/feed` |
 
@@ -46,7 +47,7 @@
 
 ## 测试结果
 
-18 项自动测试全部通过。测试在独立 PostgreSQL 17 数据库中执行，覆盖导入与查询、注册登录、检索、评分与短评、约束、统计、社区互动、多人演职员及观影日记。旧库迁移另用隔离数据验证原评分、两类点赞、导演关联与片单成员得到保留。[测试记录](https://github.com/sorrru/DBMS-project2/blob/main/docs/TEST_RESULTS.md)
+19 项自动测试全部通过。测试在独立 PostgreSQL 17 数据库中执行，覆盖导入与查询、注册登录、检索、评分与短评、约束、统计、社区互动、演职员和人物主页及观影日记。旧库迁移另用隔离数据验证原评分、两类点赞、导演关联与片单成员得到保留。[测试记录](https://github.com/sorrru/DBMS-project2/blob/main/docs/TEST_RESULTS.md)
 
 ## 遇到的问题及处理
 

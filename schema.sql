@@ -44,7 +44,8 @@ CREATE TABLE people (
 CREATE TABLE work_credits (
     work_id integer NOT NULL REFERENCES works ON DELETE CASCADE,
     person_id integer NOT NULL REFERENCES people ON DELETE RESTRICT,
-    role text NOT NULL CHECK (role IN ('director', 'actor')),
+    role text NOT NULL CONSTRAINT work_credits_supported_role
+      CHECK (role IN ('director', 'actor', 'screenwriter')),
     PRIMARY KEY (work_id, person_id, role)
 );
 CREATE INDEX work_credits_work_role_idx ON work_credits (work_id, role, person_id);

@@ -100,6 +100,25 @@ export function configureWorks(router, pool) {
     res.json(result.rows);
   });
 
+  router.get("/people/:id", async (req, res) => {
+    const person = await requireRow(
+      pool.query(
+        `SELECT p.id, p.name, ARRAY(
+           SELECT jsonb_build_object('id', w.id, 'title', w.title,
+             'release_year', w.release_year, 'roles', array_agg(wc.role ORDER BY wc.role))
+           FROM work_credits wc JOIN works w ON w.id = wc.work_id
+           WHERE wc.person_id = p.id
+           GROUP BY w.id
+           ORDER BY w.release_year DESC NULLS LAST, w.title, w.id
+         ) AS works
+         FROM people p WHERE p.id = $1`,
+        [positiveId(req.params.id)],
+      ),
+      "人物不存在",
+    );
+    res.json(person);
+  });
+
   router.get("/works/:id", async (req, res) => {
     const params = [positiveId(req.params.id), req.user?.id ?? null];
     const work = await requireRow(

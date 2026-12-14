@@ -11,6 +11,7 @@
     "db:init": "node --env-file-if-exists=.env scripts/init.js",
     "data:collect": "node scripts/collect.js",
     "db:import": "node --env-file-if-exists=.env scripts/import.js",
+    "db:seed-demo": "node --env-file-if-exists=.env scripts/seed-demo.js",
     "test": "node --env-file-if-exists=.env --test",
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.js"
   },

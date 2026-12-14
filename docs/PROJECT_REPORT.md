@@ -26,6 +26,32 @@
 
 作品目录与来源快照分表，导演和演员通过关联表建模。站内短评与豆瓣摘录分别记录，删除用户时级联删除其短评。复合主键与 CHECK 保证评分和关注等关系有效，跨表触发器拒绝短评作者自赞。站内均分、人数、星级分布和点赞数即时计算，豆瓣来源评分单独展示。[数据库设计](https://github.com/sorrru/DBMS-project2/blob/main/docs/DATABASE_DESIGN.md)
 
+### 执行计划实测
+
+在已导入 200 部电影的 PostgreSQL 17 演示库，用 `EXPLAIN (ANALYZE, BUFFERS)` 实际执行两条查询。人物查询先从《肖申克的救赎》的导演关系取得人物 ID，再按该 ID 反查 `work_credits`。
+
+| 查询 | 计划中的主要节点 | 返回行数 | 共享缓冲命中 | 执行时间 |
+| --- | --- | ---: | ---: | ---: |
+| `WHERE title ILIKE '%肖申克%'`，按片名和 ID 排序 | `Bitmap Index Scan` 使用 `works_title_trgm_idx`，再按匹配位置读表 | 1 | 10 | 0.118 ms |
+| 按人物 ID 查询作品和角色 | `Index Scan` 使用 `work_credits_person_idx`，定位导演的子查询使用 `work_credits_work_role_idx` | 4 条角色关系 | 10 | 0.050 ms |
+
+以上耗时是单次数据库查询的观测值。小表和短关键词也可能选顺序扫描。复现时可在相同数据量下对比计划节点、实际行数和缓冲区统计。
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, title FROM works
+WHERE title ILIKE '%肖申克%' ORDER BY title, id;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT wc.work_id, wc.role FROM work_credits wc
+WHERE person_id = (
+    SELECT person_id FROM work_credits
+    JOIN works ON works.id = work_credits.work_id
+    WHERE works.title = '肖申克的救赎' AND role = 'director'
+    LIMIT 1
+);
+```
+
 ## AI 使用过程
 
 原始提示词、产出、修改人和人工确认记录见 [AI 使用日志](https://github.com/sorrru/DBMS-project2/blob/main/docs/AI_USAGE_LOG.md)。以下按实际开发记录总结。
@@ -42,12 +68,28 @@
 | AI-012   | 核对作业 PDF 的数量要求，逐页抓取豆瓣 200 部电影并合并可追溯的简介与公开短评，验证完整导入。                                                                                               |
 | AI-013   | 为电影浏览、搜索和标签筛选补充分页并增加自动测试。 |
 | AI-014   | 记录本人对最新版数据库设计的审阅通过，并按复测结果将清单中的用例数更新为 18 项。 |
+| AI-016   | 按本人指定的范围补充 200 部电影的演员和编剧，复用演职员关系构建人物主页并验证旧库升级。 |
+| AI-017   | 按本人确定的收尾顺序整理真实查询计划和评分验证，实现课程演示数据导入，并从干净副本复测。 |
 
 本人在设计审阅中提出拆出作品来源及导入摘录，让站内短评的作者必填；将多人导演和演员改为关联结构，补充观影日记；要求用数据库约束拦截短评作者自赞，并补上函数依赖、ER 键和级联说明。本人确认了这些修改后的设计。代码、迁移脚本和自动测试由 AI 根据意见实现，本次日志记录的人工贡献是设计审阅、改动意见和最终设计确认。
 
 ## 测试结果
 
-19 项自动测试全部通过。测试在独立 PostgreSQL 17 数据库中执行，覆盖导入与查询、注册登录、检索、评分与短评、约束、统计、社区互动、演职员和人物主页及观影日记。旧库迁移另用隔离数据验证原评分、两类点赞、导演关联与片单成员得到保留。[测试记录](https://github.com/sorrru/DBMS-project2/blob/main/docs/TEST_RESULTS.md)
+从不含 `.env` 和 `node_modules/` 的干净源码副本按锁文件安装依赖，在 PostgreSQL 17 隔离库建表并导入 200 部电影和 324 条来源文本。另用独立测试库跑完 **19 项自动测试**，0 失败、0 跳过。旧库迁移另用隔离数据验证原评分、两类点赞、导演关联与片单成员得到保留。[测试记录](https://github.com/sorrru/DBMS-project2/blob/main/docs/TEST_RESULTS.md)
+
+新建演示库可通过 `npm run db:seed-demo` 一次导入两个演示账号。连续执行两次后仍只有 4 条评分和观影日记、4 条短评、1 条关注、1 条点赞和含两部电影的演示片单。API 核对了登录、关注动态、已点赞短评、片单内容和三部电影的榜单排序。
+
+### 评分增、改、删的验证
+
+在隔离测试库中，Alice 和 Bob 分别给电影 A 评分，Bob 另外给电影 B 打 3 星作为榜单对照。每次操作后立即读取电影 A 的详情与站内榜单。星级分布依次为 1 至 5 星的人数。
+
+| 操作 | 手算结果 | API 实际结果（均分、人数、分布） |
+| --- | --- | --- |
+| Alice 新增 5 星，Bob 新增 3 星 | `(5 + 3) / 2 = 4` | `4`、`2`、`[0, 0, 1, 0, 1]`，A 排在 B 前 |
+| Alice 将 5 星改为 2 星 | `(2 + 3) / 2 = 2.5` | `2.5`、`2`、`[0, 1, 1, 0, 0]`，B 排在 A 前 |
+| Bob 删除电影 A 的 3 星 | `2 / 1 = 2` | `2`、`1`、`[0, 1, 0, 0, 0]` |
+
+同一账号重复打分返回 HTTP 409，提交 6 星返回 HTTP 400。统计来自每人每部电影唯一的有效评分记录，新增、更新或删除提交后即时查询。[测试 T04](https://github.com/sorrru/DBMS-project2/blob/main/docs/TEST_RESULTS.md)
 
 ## 遇到的问题及处理
 

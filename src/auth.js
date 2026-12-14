@@ -8,6 +8,18 @@ const sessionLifetime = 7 * 24 * 60 * 60 * 1000;
 const cookieName = "douban_session";
 const dummyPasswordHash = `${"0".repeat(32)}:${"0".repeat(128)}`;
 
+export async function hashPassword(password) {
+  const salt = randomBytes(16).toString("hex");
+  const key = await deriveKey(password, salt, 64);
+  return `${salt}:${key.toString("hex")}`;
+}
+
+export async function passwordMatches(password, passwordHash) {
+  const [salt, expected] = passwordHash.split(":");
+  const key = await deriveKey(password, salt, 64);
+  return timingSafeEqual(key, Buffer.from(expected, "hex"));
+}
+
 function tokenHash(token) {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -59,14 +71,12 @@ export function configureAuth(router, pool) {
   router.post("/auth/register", async (req, res) => {
     const { username, password } = credentials(req.body);
     const nickname = cleanText(req.body.nickname, "昵称", 60);
-    const salt = randomBytes(16).toString("hex");
-    const key = await deriveKey(password, salt, 64);
     const {
       rows: [user],
     } = await pool.query(
       `INSERT INTO users (username, password_hash, nickname) VALUES ($1, $2, $3)
        RETURNING id, username, nickname, created_at`,
-      [username, `${salt}:${key.toString("hex")}`, nickname],
+      [username, await hashPassword(password), nickname],
     );
     res.status(201).json(user);
   });
@@ -79,11 +89,11 @@ export function configureAuth(router, pool) {
       "SELECT id, username, nickname, created_at, password_hash FROM users WHERE username = $1",
       [username],
     );
-    const [salt, expected] = (
-      account?.password_hash ?? dummyPasswordHash
-    ).split(":");
-    const key = await deriveKey(password, salt, 64);
-    if (!timingSafeEqual(key, Buffer.from(expected, "hex")) || !account) {
+    const matches = await passwordMatches(
+      password,
+      account?.password_hash ?? dummyPasswordHash,
+    );
+    if (!matches || !account) {
       throw new HttpError(401, "用户名或密码错误");
     }
 

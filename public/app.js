@@ -115,24 +115,47 @@ function worksRoute(filters, page) {
   return `works?${params}`;
 }
 
+const resultTypeNames = { work: "电影", person: "人物", collection: "片单" };
+
+function searchCard(result) {
+  const details = [resultTypeNames[result.type]];
+  if (result.type === "work") {
+    details.push(result.release_year);
+    for (const credit of result.matching_credits) {
+      details.push(`${creditRoles[credit.role]} ${credit.name}`);
+    }
+  } else if (result.type === "collection") {
+    details.push(result.nickname);
+  }
+  const card = element(
+    "article",
+    element("h3", link(result.title, `${result.type}/${result.id}`)),
+    element("p", details.join(" · ")),
+  );
+  if (result.description) card.append(element("p", result.description));
+  return card;
+}
+
 async function works(view, _id, params) {
   const filters = new URLSearchParams();
   for (const key of ["q", "tag"]) {
-    const value = params.get(key);
+    const value = params.get(key)?.trim();
     if (value) filters.set(key, value);
   }
   const page = params.get("page") ?? "1";
+  const searching = filters.has("q");
   const tags = await api("/tags");
   const search = input("q", "search", filters.get("q") ?? "");
   search.required = false;
+  search.maxLength = 100;
   view.append(
     element("h2", "电影"),
     form(
       "搜索",
       [
-        ["片名", search],
+        ["电影、人物或片单", search],
         [
-          "标签",
+          "电影标签",
           select(
             "tag",
             [["", "全部"], ...tags.map((tag) => [tag.id, tag.name])],
@@ -149,24 +172,26 @@ async function works(view, _id, params) {
     ),
   );
 
-  const results = await api(`/${worksRoute(filters, page)}`);
+  const resultParams = new URLSearchParams(filters);
+  resultParams.set("page", page);
+  const results = await api(`/${searching ? "search" : "works"}?${resultParams}`);
   if (!results.items.length) {
-    view.append(element("p", "没有匹配的电影"));
+    view.append(element("p", searching ? "没有匹配的结果" : "没有匹配的电影"));
     return;
   }
   const navigation = element(
     "nav",
     element(
       "span",
-      `共 ${results.total} 部电影 · 第 ${results.page} / ${results.totalPages} 页`,
+      `共 ${results.total} ${searching ? "条结果" : "部电影"} · 第 ${results.page} / ${results.totalPages} 页`,
     ),
   );
-  navigation.setAttribute("aria-label", "电影分页");
+  navigation.setAttribute("aria-label", searching ? "搜索结果分页" : "电影分页");
   if (results.page > 1)
     navigation.append(link("上一页", worksRoute(filters, results.page - 1)));
   if (results.page < results.totalPages)
     navigation.append(link("下一页", worksRoute(filters, results.page + 1)));
-  view.append(navigation, ...results.items.map(workCard));
+  view.append(navigation, ...results.items.map(searching ? searchCard : workCard));
 }
 
 function watchForm(caption, method, path, entry = {}) {

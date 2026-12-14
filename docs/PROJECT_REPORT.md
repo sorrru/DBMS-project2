@@ -17,6 +17,7 @@
 | 状态、评分、短评                 | `PUT/DELETE /api/works/:id/status`、`POST/PATCH/DELETE /api/works/:id/rating`、`POST /api/works/:id/reviews`、`PATCH/DELETE /api/reviews/:id`                                                                                                                   |
 | 观影日记                         | `POST /api/works/:id/watch-logs`、`PATCH/DELETE /api/watch-logs/:id`、`GET /api/me`                                                                                                                                                                             |
 | 演职员与人物主页                 | `GET /api/works/:id` 返回导演、演员和编剧；`GET /api/people/:id` 按电影返回参与角色。 |
+| 统一搜索                         | `GET /api/search?q=&tag=&page=` 按相关度查电影、人物和片单，电影可通过演职员姓名命中。 |
 | 片单和成员                       | `GET/POST /api/collections`、`GET/DELETE /api/collections/:id`、`PUT/DELETE /api/collections/:id/works/:workId`                                                                                                                                                 |
 | 点赞、一览、关注、个人记录与动态 | `POST/DELETE /api/reviews/:id/likes`、`POST/DELETE /api/imported-quotes/:id/likes`、`GET /api/users?id=`（按数字 ID 精确查找，省略则仅返回登录者，访客为空）、`POST/DELETE /api/users/:id/follow`、`GET /api/me`、`GET /api/me/connections`、`GET /api/me/feed` |
 
@@ -77,6 +78,8 @@ WHERE person_id = (
 ## 测试结果
 
 从不含 `.env` 和 `node_modules/` 的干净源码副本按锁文件安装依赖，在 PostgreSQL 17 隔离库建表并导入 200 部电影和 324 条来源文本。另用独立测试库跑完 **19 项自动测试**，0 失败、0 跳过。旧库迁移另用隔离数据验证原评分、两类点赞、导演关联与片单成员得到保留。[测试记录](https://github.com/sorrru/DBMS-project2/blob/main/docs/TEST_RESULTS.md)
+
+新增统一搜索及容错后，在隔离 PostgreSQL 测试库重跑 **22 项**，全部通过。新增用例覆盖人物、电影和片单混合排序、多人多角色结果去重、标签筛选、分页、姓名分隔符、单字误差、同音近音、地区译名和精确结果优先。
 
 新建演示库可通过 `npm run db:seed-demo` 一次导入两个演示账号。连续执行两次后仍只有 4 条评分和观影日记、4 条短评、1 条关注、1 条点赞和含两部电影的演示片单。API 核对了登录、关注动态、已点赞短评、片单内容和三部电影的榜单排序。
 

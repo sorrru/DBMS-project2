@@ -3,6 +3,7 @@ import express from "express";
 import { configureAuth } from "./auth.js";
 import { configureCommunity } from "./community.js";
 import { HttpError } from "./http.js";
+import { configureSearch } from "./search.js";
 import { configureWatchLogs } from "./watch-logs.js";
 import { configureWorks } from "./works.js";
 
@@ -30,6 +31,7 @@ export function createApp(pool) {
   api.use(express.json({ limit: "16kb" }));
   configureAuth(api, pool);
   configureWorks(api, pool);
+  configureSearch(api, pool);
   configureWatchLogs(api, pool);
   configureCommunity(api, pool);
   api.use((_req, _res) => {

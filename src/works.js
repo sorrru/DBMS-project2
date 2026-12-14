@@ -1,6 +1,6 @@
 import { requireUser } from "./auth.js";
 import { lockWorkRecord, transaction } from "./db.js";
-import { cleanText, HttpError, positiveId, requireRow } from "./http.js";
+import { cleanText, escapeLike, HttpError, positiveId, requireRow } from "./http.js";
 
 const facts = `
   w.id, w.title, w.release_year, w.synopsis, ws.synopsis_origin, ws.source_url,
@@ -50,10 +50,7 @@ export function configureWorks(router, pool) {
   });
 
   router.get("/works", async (req, res) => {
-    const query = cleanText(req.query.q ?? "", "关键词", 100, 0).replace(
-      /[\\%_]/g,
-      "\\$&",
-    );
+    const query = escapeLike(cleanText(req.query.q ?? "", "关键词", 100, 0));
     const tag = req.query.tag === undefined ? null : positiveId(req.query.tag);
     if (req.query.page !== undefined) {
       const requestedPage = positiveId(req.query.page);

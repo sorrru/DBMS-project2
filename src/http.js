@@ -29,6 +29,10 @@ export function cleanText(value, label, max, min = 1) {
   return text;
 }
 
+export function escapeLike(text) {
+  return text.replace(/[\\%_]/g, "\\$&");
+}
+
 export async function requireRow(query, message = "记录不存在") {
   const {
     rows: [row],

@@ -904,3 +904,108 @@ test("电影分页对目录、片名搜索和标签使用同一筛选条件与�
   await request("/works?page=0", { status: 400 });
   await request("/works?page=1.5", { status: 400 });
 });
+
+test("统一搜索按相关度返回人物、片单和电影，且跨页不重复", async () => {
+  const name = "克里斯托弗·诺兰";
+  const { payload: list } = await asAlice("/collections", {
+    method: "POST",
+    body: { name: `${name}的电影` },
+    status: 201,
+  });
+  const { payload: results } = await request(`/search?q=${encodeURIComponent(name)}`);
+  const [person, collection, ...films] = results.items;
+  assert.equal(person.type, "person");
+  assert.ok(person.title.startsWith(name));
+  assert.equal(collection.type, "collection");
+  assert.equal(collection.id, list.id);
+  assert.ok(films.length > 1);
+  assert.ok(films.every((film) => film.type === "work"));
+  assert.equal(new Set(films.map((film) => film.id)).size, films.length);
+  const inception = films.find((film) => film.title === "盗梦空间");
+  assert.ok(inception.matching_credits.some((credit) => credit.role === "director"));
+  assert.ok(inception.matching_credits.some((credit) => credit.role === "screenwriter"));
+
+  const { payload: filtered } = await request(
+    `/search?q=${encodeURIComponent(name)}&tag=2147483647`,
+  );
+  assert.deepEqual(filtered.items, [person, collection]);
+  const { payload: exact } = await request("/search?q=肖申克的救赎");
+  assert.equal(exact.items[0].type, "work");
+  assert.equal(exact.items[0].title, "肖申克的救赎");
+
+  const { payload: first } = await request("/search?q=的");
+  const { payload: second } = await request("/search?q=的&page=2");
+  assert.ok(first.total > 24);
+  assert.equal(first.items.length, 24);
+  assert.equal(second.total, first.total);
+  assert.equal(second.page, 2);
+  const items = [...first.items, ...second.items];
+  assert.equal(new Set(items.map(({ type, id }) => `${type}/${id}`)).size, items.length);
+  assert.deepEqual((await request("/search?q=%25")).payload.items, []);
+  await request("/search?q=的&page=0", { status: 400 });
+  await request("/search?q=%20", { status: 400 });
+});
+
+test("搜索忽略姓名分隔符、容忍长关键词单字误差，精确结果优先", async () => {
+  const search = async (q) =>
+    (await request(`/search?${new URLSearchParams({ q })}`)).payload.items;
+  const tester = await register("search_tester");
+  await request("/collections", {
+    method: "POST",
+    cookie: tester.cookie,
+    body: { name: "克里斯托弗·诺兰作品推荐" },
+    status: 201,
+  });
+  const [nolan] = await search("克里斯托弗·诺兰");
+  assert.equal(nolan.type, "person");
+  const variants = [
+    "克里斯托弗诺兰",
+    "克里斯托弗 诺兰",
+    "克里斯托福诺兰",
+    "克里斯托诺兰",
+    "克里斯托弗夫诺兰",
+    "christopher nolan",
+  ];
+  for (const variant of variants) {
+    const [first, ...related] = await search(variant);
+    assert.deepEqual(first, nolan, variant);
+    assert.ok(related.some((item) => item.title === "盗梦空间"), variant);
+    assert.ok(related.some((item) => item.type === "collection"), variant);
+  }
+  const other = await pool.query(
+    "INSERT INTO people (person_key, name) VALUES ($1, $2) RETURNING id",
+    ["search-test:near-match", "克里斯托弗·诺朗"],
+  );
+  const sameLength = await search("克里斯托弗诺兰");
+  assert.deepEqual(sameLength[0], nolan);
+  const isPerson = (result, id) => result.type === "person" && result.id === id;
+  assert.ok(sameLength.some((result) => isPerson(result, other.rows[0].id)));
+  assert.ok(!(await search("克里猫托猪诺兰")).some((result) => isPerson(result, nolan.id)));
+  assert.ok(!(await search("诺朗")).some((result) => isPerson(result, nolan.id)));
+  assert.equal((await search("肖申克的求赎"))[0].title, "肖申克的救赎");
+});
+
+test("人物搜索识别不同译名与同音错字，同时保留标准姓名和收紧近音结果", async () => {
+  const search = async (q) =>
+    (await request(`/search?${new URLSearchParams({ q })}`)).payload.items;
+  const cases = [
+    ["库布力克", "斯坦利·库布里克", "2001太空漫游"],
+    ["库波里克", "斯坦利·库布里克", "2001太空漫游"],
+    ["庫柏力克", "斯坦利·库布里克", "2001太空漫游"],
+    ["希治阁", "阿尔弗雷德·希区柯克", "惊魂记"],
+    ["希区科克", "阿尔弗雷德·希区柯克", "惊魂记"],
+    ["塔伦帝诺", "昆汀·塔伦蒂诺", "低俗小说"],
+    ["宫崎俊", "宫崎骏", "千与千寻"],
+    ["克里斯多福諾蘭", "克里斯托弗·诺兰", "盗梦空间"],
+    ["克里司托福诺兰", "克里斯托弗·诺兰", "盗梦空间"],
+  ];
+  for (const [query, canonicalName, movie] of cases) {
+    const [person, ...related] = await search(query);
+    assert.equal(person?.type, "person", query);
+    assert.ok(person.title.startsWith(canonicalName), query);
+    assert.ok(related.some((item) => item.type === "work" && item.title === movie), query);
+  }
+  for (const query of ["布力", "库猫里兰", "库猫狗克"]) {
+    assert.ok(!(await search(query)).some((item) => item.title.includes("库布里克")), query);
+  }
+});

@@ -6,7 +6,10 @@ export function readComments(page) {
     const content = page(row).find(".short").first().clone();
     content.find("br").replaceWith("\n");
     const excerpt = content.text().trim();
-    if (/^\d+$/.test(id) && excerpt) comments.push({ id, excerpt });
+    const rating = page(row).find(".rating").attr("class") ?? "";
+    const stars = rating.match(/\ballstar([1-5])0\b/)?.[1];
+    if (/^\d+$/.test(id) && excerpt)
+      comments.push({ id, excerpt, ...(stars && { stars: Number(stars) }) });
     if (comments.length === 2) break;
   }
   return comments;

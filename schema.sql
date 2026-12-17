@@ -105,6 +105,7 @@ CREATE TABLE imported_quotes (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     work_id integer NOT NULL REFERENCES works ON DELETE CASCADE,
     body text NOT NULL CONSTRAINT imported_quotes_body_nonblank CHECK (btrim(body) <> ''),
+    stars smallint CHECK (stars IS NULL OR (source_kind = 'short_comment' AND stars BETWEEN 1 AND 5)),
     source_key text NOT NULL UNIQUE,
     source_url text NOT NULL,
     source_kind text NOT NULL CHECK (source_kind IN ('short_comment', 'top250_quote')),

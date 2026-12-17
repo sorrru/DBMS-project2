@@ -78,4 +78,5 @@
 - [x] 通过 SSH 发布项目到 [DBMS-project2 的 `main`](https://github.com/sorrru/DBMS-project2/tree/main)，已通过 GitHub 匿名接口核对代码、数据和文档。
 - [x] 本人审阅通过 AI-020 至 AI-022 的改动及文档，确认原文见 AI-023。
 - [x] 本人审阅通过 AI-024 和 AI-025，确认原文见 AI-026。
+- [x] 本人审阅通过 AI-027 的短评星级显示及配套文档，确认原文见 AI-028。
 - [ ] 最后将项目完成报告提交至水杉，确认平台显示提交成功。

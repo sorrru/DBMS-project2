@@ -54,7 +54,7 @@ npm start
 - 已浏览器核对的 10 部电影保留原有简介和两条短评。其余作品的简介从公开教育用 [Douban Movie Dataset（2025）](https://github.com/dengfuping/douban-movies-spider/blob/main/data/DATASET.md#license) 按作品 ID 匹配并保留简短节选。
 - [演职员补充快照](data/credit-snapshot.json)提取自同一数据集的 `douban_top250_movies.csv`。按豆瓣作品 ID 选取现有 200 部电影，只保存 `actors` 和 `screenwriters`，每部 4–5 位演员和 1 位编剧。`db:import` 自动合并原目录与快照，保留原导演。快照只提供姓名，现有中英对照名唯一时合并中文简称。同名人物需要来源人物 ID 才能可靠区分。
 - 2026-12-17 按影片和短评 ID 核对 210 条短评。60 条取自豆瓣电影公开短评页，150 条取自 [iphysresearch 历史快照](https://github.com/iphysresearch/TOP250movie_douban/tree/0c6734620ce3d06cddd46de5d48ffb7f79fb62ae/douban_movie/data)（[BSD 2-Clause，Copyright © 2018 土豆](data/LICENSE-TOP250movie_douban.txt)）。保留对应版本正文、原链接和段落，历史版本可能与当前页面不同。原链接可能因原站下架或访问限制而失效。短评和榜单摘语分别标为 `short_comment` 和 `top250_quote`。
-- 采集短评已取消 25 字截断。旧库先执行 `npm run db:migrate` 应用 005，再运行 `npm run db:import` 原位更新相同来源键的正文，保留点赞。已有千部库也执行这两步，重复执行 db:scale 会跳过已经导入的模拟批次。
+- 采集短评已取消 25 字截断。旧库先执行 `npm run db:migrate` 应用 005 和 006，再运行 `npm run db:import` 原位更新相同来源键的正文和已核实的作者星级，保留点赞。已有千部库也执行这两步，重复执行 db:scale 会跳过已经导入的模拟批次。
 - 清洗从榜单取首个发行年份并去掉地区或重映标记，将多标签、多人导演规范化。补充快照中只保留导入所需的简介、演职员和短评正文等字段。榜单排序和评分会变化，仓库文件保留采集日的值。
 
 ```sh
@@ -74,7 +74,7 @@ npm run data:collect -- /path/to/top250-pages YYYY-MM-DD /path/to/optional-detai
 
 ## 片单、观影统计和推荐
 
-已有本项目演职员版本的数据库可直接运行 `npm run db:import` 更新姓名和短评，重启服务并刷新浏览器。无需重建表。更早版本先按上文迁移。
+旧库按上文先迁移再导入，无需重建表。电影详情页短评旁的星级取自当次观影记录或导入短评的作者评分。未关联日记的独立短评显示作者对该片的当前评分。没有对应分值时不标注。豆瓣短评星级不参与站内均分或榜单。
 
 - 登录后展开电影详情的「加入片单」，可新建片单、选择已有片单、修改推荐语或移除电影。片单详情支持按片名搜索添加。重复添加不会覆盖推荐语，要清空时留空并点击「保存推荐语」。
 - 在「我的记录」点击「观影统计与推荐」。看过的电影按作品去重，观影和重看次数取自日记，评分分布按每部电影的当前评分计算。可展开每月统计，点击常看的导演或演员查看作品。

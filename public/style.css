@@ -104,3 +104,10 @@ summary {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.review-stars {
+  color: #a55a05;
+  margin-left: 0.6em;
+  white-space: nowrap;
+  letter-spacing: 0.08em;
+}

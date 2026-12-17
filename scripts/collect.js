@@ -105,12 +105,13 @@ async function localPage(filename) {
   }
 }
 
-function shortComment({ id, excerpt }) {
+function shortComment({ id, excerpt, stars }) {
   return {
     sourceKey: `douban-comment-${id}`,
     sourceUrl: `https://movie.douban.com/comment/${id}/`,
     kind: "short_comment",
     body: excerpt.trim(),
+    ...(stars && { stars }),
   };
 }
 
@@ -159,8 +160,12 @@ async function enrich({
     const saved = new Map(reviews.map((r) => [r.sourceKey, r]));
     for (const review of readComments(commentPage).map(shortComment)) {
       const previous = saved.get(review.sourceKey);
-      if (!previous || review.body.length > previous.body.length)
-        saved.set(review.sourceKey, review);
+      const merged =
+        previous && previous.body.length >= review.body.length
+          ? previous
+          : review;
+      const stars = review.stars ?? previous?.stars;
+      saved.set(review.sourceKey, { ...merged, ...(stars && { stars }) });
     }
     reviews = [...saved.values()];
   }

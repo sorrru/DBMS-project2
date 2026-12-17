@@ -105,13 +105,22 @@ export async function importCatalog(db, movies, creditSnapshot = {}) {
 
     for (const quote of movie.reviews) {
       await db.query(
-        `INSERT INTO imported_quotes (work_id, source_key, source_url, source_kind, body)
-           VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO imported_quotes (work_id, source_key, source_url, source_kind, body, stars)
+           VALUES ($1, $2, $3, $4, $5, $6)
            ON CONFLICT (source_key) DO UPDATE SET body = EXCLUDED.body,
+             stars = COALESCE(EXCLUDED.stars, imported_quotes.stars),
              source_url = EXCLUDED.source_url, updated_at = now()
            WHERE imported_quotes.body IS DISTINCT FROM EXCLUDED.body
+              OR (EXCLUDED.stars IS NOT NULL AND imported_quotes.stars IS DISTINCT FROM EXCLUDED.stars)
               OR imported_quotes.source_url IS DISTINCT FROM EXCLUDED.source_url`,
-        [workId, quote.sourceKey, quote.sourceUrl, quote.kind, quote.body],
+        [
+          workId,
+          quote.sourceKey,
+          quote.sourceUrl,
+          quote.kind,
+          quote.body,
+          quote.stars ?? null,
+        ],
       );
     }
   }

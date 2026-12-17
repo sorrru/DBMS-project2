@@ -132,14 +132,18 @@ export function configureWorks(router, pool) {
     const [reviews, quotes] = await Promise.all([
       pool.query(
         `SELECT r.id, r.user_id, u.nickname, r.body, r.created_at, r.watch_log_id,
+           CASE WHEN r.watch_log_id IS NULL THEN rt.stars ELSE wl.stars END AS stars,
            (SELECT count(*)::int FROM review_likes l WHERE l.review_id = r.id) AS like_count,
            EXISTS (SELECT 1 FROM review_likes l WHERE l.review_id = r.id AND l.user_id = $2) AS liked
-         FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.work_id = $1
+         FROM reviews r JOIN users u ON u.id = r.user_id
+         LEFT JOIN watch_logs wl ON wl.id = r.watch_log_id
+         LEFT JOIN ratings rt ON r.watch_log_id IS NULL AND rt.user_id=r.user_id AND rt.work_id=r.work_id
+         WHERE r.work_id = $1
          ORDER BY r.created_at DESC, r.id DESC`,
         params,
       ),
       pool.query(
-        `SELECT q.id, q.body, q.source_kind, q.source_url, q.created_at,
+        `SELECT q.id, q.body, q.stars, q.source_kind, q.source_url, q.created_at,
            (SELECT count(*)::int FROM imported_quote_likes l WHERE l.quote_id = q.id) AS like_count,
            EXISTS (SELECT 1 FROM imported_quote_likes l WHERE l.quote_id = q.id AND l.user_id = $2) AS liked
          FROM imported_quotes q WHERE q.work_id = $1

@@ -418,6 +418,16 @@ async function personDetail(view, id) {
   );
 }
 
+function reviewStars(stars) {
+  if (!stars) return [];
+  const score = element("span", "★".repeat(stars) + "☆".repeat(5 - stars));
+  score.className = "review-stars";
+  score.setAttribute("role", "img");
+  score.setAttribute("aria-label", `作者评分 ${stars} 星`);
+  score.title = `作者评分 ${stars} 星`;
+  return [score];
+}
+
 async function workDetail(view, id) {
   const work = await api(`/works/${id}`);
   view.append(
@@ -462,8 +472,13 @@ async function workDetail(view, id) {
   for (const review of work.reviews) {
     const card = element(
       "article",
+      element(
+        "p",
+        link(review.nickname, "people/" + review.user_id),
+        review.stars && !review.watch_log_id ? " · 当前评分" : "",
+        ...reviewStars(review.stars),
+      ),
       element("p", review.body),
-      element("p", link(review.nickname, "people/" + review.user_id)),
     );
     card.append(element("p", `${review.like_count} 人觉得有用`));
     if (currentUser?.id === review.user_id) {
@@ -496,8 +511,8 @@ async function workDetail(view, id) {
     body.className = "imported-quote";
     const card = element(
       "article",
+      element("p", source, ...reviewStars(quote.stars)),
       body,
-      source,
       element("p", `${quote.like_count} 人觉得有用`),
     );
     if (currentUser) {

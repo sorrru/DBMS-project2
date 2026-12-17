@@ -602,7 +602,24 @@ test("一份观影记录保存选填评分和短评，修改或删除保持关�
   assert.equal(ratingOnly.review, null);
   const rated = await detail();
   assert.equal(rated.my_stars, 4);
+  assert.equal(rated.reviews.find((r) => r.id === full.review.id).stars, 5);
+  assert.equal(
+    rated.reviews.find((r) => r.id === reviewOnly.review.id).stars,
+    null,
+  );
   assert.equal(rated.rating_count, 1);
+  const legacy = (
+    await asAlice(document + "/reviews", {
+      method: "POST",
+      status: 201,
+      body: { body: "独立短评" },
+    })
+  ).payload;
+  assert.equal(
+    (await detail()).reviews.find((r) => r.id === legacy.id).stars,
+    4,
+  );
+  await asAlice("/reviews/" + legacy.id, { method: "DELETE", status: 204 });
   assert.equal(
     rated.reviews.find((row) => row.id === full.review.id).watch_log_id,
     full.id,
@@ -1080,6 +1097,16 @@ test("清洗截断姓名及短评，重复导入保留来源点赞", async () =>
     .flatMap((w) => w.reviews)
     .filter((r) => r.kind === "short_comment");
   assert.equal(q.length, 210);
+  assert.equal(q.filter((r) => r.stars).length, 157);
+  const imported = (await request("/works/" + work.id)).payload.imported_quotes;
+  for (const row of imported) {
+    const original = q.find((r) => r.sourceUrl === row.source_url);
+    assert.equal(row.stars, original?.stars ?? null);
+  }
+  const ratedPage = load(
+    '<div class="comment-item" data-cid="43"><span class="allstar40 rating"></span><span class="short">有评分</span></div>',
+  );
+  assert.equal(readComments(ratedPage)[0].stars, 4);
   assert.ok(q.every((r) => r.body && !/^\[|\\[nr]/.test(r.body)));
   const longest = q.reduce((a, b) => (a.body.length > b.body.length ? a : b));
   assert.ok(longest.body.length > 500);

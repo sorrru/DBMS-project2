@@ -60,3 +60,42 @@ article {
   width: min(24rem, 100%);
   box-sizing: border-box;
 }
+
+summary {
+  cursor: pointer;
+  color: #205833;
+  padding: 0.5rem 0;
+}
+
+.collection-picker {
+  margin: 0.75rem 0;
+  border: 1px solid #72a384;
+  border-radius: 0.5rem;
+  background: #edf6ee;
+}
+
+.collection-picker > summary {
+  padding: 0.8rem 1rem;
+  font-weight: 600;
+}
+
+.collection-picker > :is(form, article) {
+  margin-inline: 1rem;
+}
+
+.recommendation {
+  margin: 0.75rem 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.edit-recommendation {
+  margin-left: 0.6rem;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid #90b09a;
+  border-radius: 4px;
+  background: #f7fbf7;
+  color: #205833;
+  font-size: 0.8rem;
+  cursor: pointer;
+}

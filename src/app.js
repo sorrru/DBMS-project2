@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { configureAuth } from "./auth.js";
 import { configureCommunity } from "./community.js";
+import { configureInsights } from "./insights.js";
 import { HttpError } from "./http.js";
 import { configureSearch } from "./search.js";
 import { configureWatchLogs } from "./watch-logs.js";
@@ -34,6 +35,7 @@ export function createApp(pool) {
   configureSearch(api, pool);
   configureWatchLogs(api, pool);
   configureCommunity(api, pool);
+  configureInsights(api, pool);
   api.use((_req, _res) => {
     throw new HttpError(404, "接口不存在");
   });

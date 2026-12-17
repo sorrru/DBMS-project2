@@ -1,6 +1,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { cleanExcerpt, creditName } from "../src/catalog-clean.js";
 import { load } from "cheerio";
 
 const topUrl = "https://movie.douban.com/top250";
@@ -109,7 +110,7 @@ function shortComment({ id, excerpt }) {
     sourceKey: `douban-comment-${id}`,
     sourceUrl: `https://movie.douban.com/comment/${id}/`,
     kind: "short_comment",
-    body: excerpt,
+    body: cleanExcerpt(excerpt),
   };
 }
 
@@ -137,7 +138,7 @@ async function enrich({
   const firstActor = browserSample
     ? browserSample.leadActor || actorPreview
     : supplement?.leadActor || actorPreview;
-  const credits = directors.map((name) => ({
+  const credits = directors.map(creditName).map((name) => ({
     personKey: `credit:${name}`,
     name,
     role: "director",

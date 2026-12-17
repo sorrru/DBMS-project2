@@ -44,7 +44,7 @@ export async function matchPersonNames(pool, query) {
   if (!/^\p{Script=Han}{3,24}$/u.test(compact)) return [];
   const characters = [...compact];
   const querySounds = syllables(compact);
-  const { rows } = await pool.query("SELECT id, name FROM people");
+  const { rows } = await pool.query("SELECT id, name FROM people p WHERE EXISTS (SELECT FROM work_credits wc WHERE wc.person_id = p.id)");
   const matches = [];
   for (const person of rows) {
     const name = person.name.match(/^([\p{Script=Han}·・‧•]+)(?:\s+([A-Za-z].*))?$/u);

@@ -13,7 +13,8 @@
     "db:import": "node --env-file-if-exists=.env scripts/import.js",
     "db:seed-demo": "node --env-file-if-exists=.env scripts/seed-demo.js",
     "test": "node --env-file-if-exists=.env --test",
-    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.js"
+    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.js",
+    "db:scale": "node --env-file-if-exists=.env scripts/seed-scale.js"
   },
   "dependencies": {
     "cheerio": "1.1.2",

@@ -120,7 +120,16 @@ const resultTypeNames = { work: "电影", person: "人物", collection: "片单"
 function searchCard(result) {
   const details = [resultTypeNames[result.type]];
   if (result.type === "work") {
-    details.push(result.release_year);
+    details.push(
+      result.release_year,
+      result.tags.join("、"),
+      "豆瓣 " + result.source_rating,
+      "站内 " +
+        (result.average_rating ?? "暂无评分") +
+        "（" +
+        result.rating_count +
+        " 人）",
+    );
     for (const credit of result.matching_credits) {
       details.push(`${creditRoles[credit.role]} ${credit.name}`);
     }
@@ -136,45 +145,134 @@ function searchCard(result) {
   return card;
 }
 
-async function works(view, _id, params) {
-  const filters = new URLSearchParams();
-  for (const key of ["q", "tag"]) {
-    const value = params.get(key)?.trim();
-    if (value) filters.set(key, value);
-  }
-  const page = params.get("page") ?? "1";
-  const searching = filters.has("q");
-  const tags = await api("/tags");
+function movieFilters(view, filters, tags) {
   const search = input("q", "search", filters.get("q") ?? "");
   search.required = false;
   search.maxLength = 100;
+  const genreIds = new Set(filters.get("genres")?.split(",") ?? []);
+  const controls = element("div");
+  const active = element("div");
+  const sort = select(
+    "sort",
+    [
+      ["", "默认排序"],
+      ["new", "最新上映"],
+      ["old", "最早上映"],
+      ["douban", "豆瓣高分"],
+      ["site", "站内高分"],
+      ["popular", "站内评分人数最多"],
+    ],
+    filters.get("sort") ?? "",
+  );
+  const apply = (changes = {}) => {
+    const next = new URLSearchParams(filters);
+    for (const [key, value] of Object.entries({
+      q: search.value.trim(),
+      sort: sort.value,
+      ...changes,
+    }))
+      if (value) next.set(key, value);
+      else next.delete(key);
+    location.hash = worksRoute(next, 1);
+  };
+  const toggle = (id) => {
+    if (genreIds.has(id)) genreIds.delete(id);
+    else genreIds.add(id);
+    apply({ genres: [...genreIds].join(",") });
+  };
+  const tagButton = (tag) => button(tag.name, () => toggle(String(tag.id)));
+  for (const tag of tags.filter((t) => genreIds.has(String(t.id))))
+    active.append(button(tag.name + " ×", () => toggle(String(tag.id))));
+  const from = filters.get("from"),
+    to = filters.get("to"),
+    min = filters.get("min");
+  if (from || to)
+    active.append(
+      button(`${from || "不限"} 至 ${to || "至今"} ×`, () =>
+        apply({ from: "", to: "" }),
+      ),
+    );
+  if (min)
+    active.append(button(`豆瓣 ${min} 分及以上 ×`, () => apply({ min: "" })));
+  const constrained = active.childElementCount || sort.value;
+  if (constrained)
+    active.append(
+      button("清除筛选", () =>
+        apply({ genres: "", from: "", to: "", min: "", sort: "" }),
+      ),
+    );
+  const available = tags.filter((t) => !genreIds.has(String(t.id)));
+  const common = ["科幻", "喜剧", "爱情", "悬疑", "动画", "动作"];
+  const optional = (name, value, lo, hi, step) =>
+    Object.assign(input(name, "number", value ?? ""), {
+      required: false,
+      min: lo,
+      max: hi,
+      step,
+    });
+  const range = form(
+    "应用",
+    [
+      ["从哪年", optional("from", from, 1800, 2200, 1)],
+      ["到哪年", optional("to", to, 1800, 2200, 1)],
+      ["豆瓣最低分", optional("min", min, 0, 10, 0.1)],
+    ],
+    (data) => apply(data),
+  );
+  controls.append(
+    ...available.filter((t) => common.includes(t.name)).map(tagButton),
+  );
+  if (!min) controls.append(button("豆瓣 8 分以上", () => apply({ min: "8" })));
+  const more = element(
+    "details",
+    element("summary", "更多类型和年份"),
+    element("p", "多选类型时，电影需同时符合所选类型。"),
+    ...available.filter((t) => !common.includes(t.name)).map(tagButton),
+    element(
+      "p",
+      ...[1980, 1990, 2000, 2010, 2020].map((year) =>
+        button(year + " 年代", () => apply({ from: year, to: year + 9 })),
+      ),
+    ),
+    range,
+  );
+  sort.addEventListener("change", () => apply());
   view.append(
     element("h2", "电影"),
     form(
       "搜索",
       [
-        ["电影、人物或片单", search],
-        [
-          "电影标签",
-          select(
-            "tag",
-            [["", "全部"], ...tags.map((tag) => [tag.id, tag.name])],
-            filters.get("tag") ?? "",
-          ),
-        ],
+        [constrained ? "电影或演职员" : "电影、人物或片单", search],
+        ["排序", sort],
       ],
-      ({ q, tag }) => {
-        const updated = new URLSearchParams();
-        if (q.trim()) updated.set("q", q.trim());
-        if (tag) updated.set("tag", tag);
-        location.hash = worksRoute(updated, 1);
-      },
+      () => apply(),
     ),
+    active,
+    controls,
+    more,
   );
+  if (constrained)
+    view.append(
+      element("p", "仅显示符合全部条件的电影。清除筛选可同时查找人物和片单。"),
+    );
+}
 
+async function works(view, _id, params) {
+  const filters = new URLSearchParams();
+  for (const key of ["q", "genres", "from", "to", "min", "sort"]) {
+    const value = params.get(key)?.trim();
+    if (value) filters.set(key, value);
+  }
+  if (params.has("tag") && !filters.has("genres"))
+    filters.set("genres", params.get("tag"));
+  const page = params.get("page") ?? "1";
+  const searching = filters.size > 0;
+  movieFilters(view, filters, await api("/tags"));
   const resultParams = new URLSearchParams(filters);
   resultParams.set("page", page);
-  const results = await api(`/${searching ? "search" : "works"}?${resultParams}`);
+  const results = await api(
+    `/${searching ? "search" : "works"}?${resultParams}`,
+  );
   if (!results.items.length) {
     view.append(element("p", searching ? "没有匹配的结果" : "没有匹配的电影"));
     return;
@@ -186,12 +284,18 @@ async function works(view, _id, params) {
       `共 ${results.total} ${searching ? "条结果" : "部电影"} · 第 ${results.page} / ${results.totalPages} 页`,
     ),
   );
-  navigation.setAttribute("aria-label", searching ? "搜索结果分页" : "电影分页");
+  navigation.setAttribute(
+    "aria-label",
+    searching ? "搜索结果分页" : "电影分页",
+  );
   if (results.page > 1)
     navigation.append(link("上一页", worksRoute(filters, results.page - 1)));
   if (results.page < results.totalPages)
     navigation.append(link("下一页", worksRoute(filters, results.page + 1)));
-  view.append(navigation, ...results.items.map(searching ? searchCard : workCard));
+  view.append(
+    navigation,
+    ...results.items.map(searching ? searchCard : workCard),
+  );
 }
 
 function watchForm(caption, method, path, entry = {}) {
@@ -334,7 +438,7 @@ async function workDetail(view, id) {
   );
 
   if (currentUser) {
-    view.append(statusControls(id, work.my_status));
+    view.append(statusControls(id, work.my_status), await collectionPicker(id));
     const entry = element(
       "article",
       element("h3", "记录观影"),
@@ -359,7 +463,7 @@ async function workDetail(view, id) {
     const card = element(
       "article",
       element("p", review.body),
-      element("p", review.nickname),
+      element("p", link(review.nickname, "people/" + review.user_id)),
     );
     card.append(element("p", `${review.like_count} 人觉得有用`));
     if (currentUser?.id === review.user_id) {
@@ -468,10 +572,131 @@ async function collections(view) {
       element(
         "article",
         element("h3", collectionLink(collection)),
-        element("p", `${collection.nickname} · ${collection.description}`),
+        element(
+          "p",
+          link(collection.nickname, "people/" + collection.owner_id),
+          " · " + collection.description,
+        ),
       ),
     );
   }
+}
+
+const recommendationChanges =
+  typeof BroadcastChannel === "function"
+    ? new BroadcastChannel("douban-recommendations")
+    : null;
+recommendationChanges?.addEventListener("message", ({ data }) => {
+  for (const area of root.querySelectorAll(".recommendation")) {
+    if (area.dataset.path === data.path)
+      area.dispatchEvent(new CustomEvent("saved", { detail: data.text }));
+  }
+});
+
+function membershipControls(collectionId, workId, text, update = mutation) {
+  const path = `/collections/${collectionId}/works/${workId}`;
+  const area = element("div");
+  area.className = "recommendation";
+  area.dataset.path = path;
+  area.addEventListener("saved", (event) => {
+    text = event.detail;
+    if (!area.querySelector("form")) show("已同步");
+  });
+  const edit = button("编辑推荐语", () => {
+    const field = input("recommendation", "text", text);
+    field.required = false;
+    const editor = form("保存推荐语", [["推荐语", field]], async (data) => {
+      field.readOnly = cancel.disabled = true;
+      try {
+        await api(path, "PATCH", data);
+      } catch (error) {
+        field.readOnly = cancel.disabled = false;
+        feedback.textContent = error.message;
+        return;
+      }
+      text = data.recommendation.trim();
+      show(text ? "已保存" : "已清空");
+      edit.focus();
+      recommendationChanges?.postMessage({ path, text });
+    });
+    const cancel = button("取消", () => {
+      show();
+      edit.focus();
+    });
+    const feedback = element("span");
+    feedback.setAttribute("role", "alert");
+    editor.append(cancel, feedback);
+    area.replaceChildren(editor);
+    field.focus();
+  });
+  edit.className = "edit-recommendation";
+  function show(message) {
+    area.replaceChildren(element("span", text || "暂无推荐语"), edit);
+    if (message) {
+      const status = element("small", "　" + message);
+      status.setAttribute("role", "status");
+      area.append(status);
+      setTimeout(() => status.remove(), 2500);
+    }
+  }
+  show();
+  return [area, button("移出片单", update(path, "DELETE"))];
+}
+
+async function collectionPicker(workId) {
+  const lists = await api(`/me/collections/${workId}`);
+  const joined = lists.filter((c) => c.recommendation !== null);
+  const panel = element(
+    "details",
+    element("summary", `加入片单 · 已加入 ${joined.length} 个`),
+  );
+  panel.className = "collection-picker";
+  // Refresh just this picker so an unfinished diary stays intact.
+  const update = (path, method, data) => async () => {
+    await api(path, method, data);
+    const fresh = await collectionPicker(workId);
+    fresh.open = true;
+    panel.replaceWith(fresh);
+  };
+  for (const list of joined) {
+    panel.append(
+      element(
+        "article",
+        collectionLink(list),
+        ...membershipControls(list.id, workId, list.recommendation, update),
+      ),
+    );
+  }
+  const choices = lists
+    .filter((c) => c.recommendation === null)
+    .map((c) => [c.id, c.name]);
+  const optionalText = () =>
+    Object.assign(input("recommendation"), { required: false });
+  if (choices.length)
+    panel.append(
+      form(
+        "加入片单",
+        [
+          ["我的片单", select("list", choices)],
+          ["推荐语（选填）", optionalText()],
+        ],
+        ({ list, recommendation }) =>
+          update(`/collections/${list}/works/${workId}`, "PUT", {
+            recommendation,
+          })(),
+      ),
+    );
+  panel.append(
+    form(
+      "新建并加入",
+      [
+        ["新片单名称", input("name")],
+        ["推荐语（选填）", optionalText()],
+      ],
+      (data) => update("/collections", "POST", { ...data, work_id: workId })(),
+    ),
+  );
+  return panel;
 }
 
 async function collectionDetail(view, id) {
@@ -482,50 +707,52 @@ async function collectionDetail(view, id) {
     element("p", collection.description),
     element(
       "p",
-      `${collection.nickname} · ${new Date(collection.created_at).toLocaleDateString("zh-CN")}`,
+      link(collection.nickname, "people/" + collection.owner_id),
+      " · " + new Date(collection.created_at).toLocaleDateString("zh-CN"),
     ),
   );
   if (owner) {
-    const movies = await api("/works");
-    const recommendation = input("recommendation");
-    recommendation.required = false;
+    const results = element("div");
+    const existing = new Set(collection.works.map((w) => w.work_id));
+    async function findMovies(q, page = 1) {
+      const data = await api("/works?" + new URLSearchParams({ q, page }));
+      results.replaceChildren();
+      if (!data.total) results.append("未找到电影");
+      for (const movie of data.items) {
+        results.append(
+          element(
+            "p",
+            link(movie.title, "work/" + movie.id),
+            " · " + movie.release_year + "　",
+            existing.has(movie.id)
+              ? "已加入"
+              : button(
+                  "加入",
+                  mutation(`/collections/${id}/works/${movie.id}`, "PUT"),
+                ),
+          ),
+        );
+      }
+      if (page > 1)
+        results.append(button("上一页", () => findMovies(q, page - 1)));
+      if (page < data.totalPages)
+        results.append(button("下一页", () => findMovies(q, page + 1)));
+    }
     view.append(
-      form(
-        "添加作品 / 更新推荐语",
-        [
-          [
-            "作品",
-            select(
-              "workId",
-              movies.map((movie) => [movie.id, movie.title]),
-            ),
-          ],
-          ["推荐语", recommendation],
-        ],
-        ({ workId, recommendation }) =>
-          mutation(`/collections/${id}/works/${workId}`, "PUT", {
-            recommendation,
-          })(),
-      ),
+      form("搜索电影", [["按片名添加", input("q")]], ({ q }) => findMovies(q)),
+      results,
       button("删除片单", async () => {
+        if (!window.confirm("确定删除整个片单？")) return;
         await api(`/collections/${id}`, "DELETE");
         location.hash = "collections";
       }),
     );
   }
   for (const work of collection.works) {
-    const row = element(
-      "article",
-      link(work.title, `work/${work.work_id}`),
-      element("p", work.recommendation),
-    );
+    const row = element("article", link(work.title, `work/${work.work_id}`));
     if (owner)
-      row.append(
-        button(
-          "移除",
-          mutation(`/collections/${id}/works/${work.work_id}`, "DELETE"),
-        ),
-      );
+      row.append(...membershipControls(id, work.work_id, work.recommendation));
+    else if (work.recommendation) row.append(element("p", work.recommendation));
     view.append(row);
   }
 }
@@ -594,6 +821,38 @@ async function people(view, id) {
         ),
       );
     }
+    const profile = await api("/users/" + user.id + "/profile");
+    row.append(
+      element(
+        "p",
+        `关注 ${profile.following} · 粉丝 ${profile.followers} · 已评分 ${profile.rated} 部`,
+      ),
+    );
+    if (currentUser && currentUser.id !== user.id)
+      row.append(element("p", `你们共同评分了 ${profile.common} 部电影`));
+    if (profile.genres.length)
+      row.append(element("p", "常给高分的类型 · " + profile.genres.join("、")));
+    for (const [title, items] of [
+      ["最近评分", profile.ratings],
+      ["最近短评", profile.reviews],
+      ["公开片单", profile.collections],
+    ]) {
+      if (!items.length) continue;
+      row.append(element("h3", title));
+      for (const item of items)
+        row.append(
+          element(
+            "p",
+            item.name
+              ? collectionLink(item)
+              : element(
+                  "span",
+                  link(item.title, "work/" + item.id),
+                  " · " + (item.body ?? item.stars + " 星"),
+                ),
+          ),
+        );
+    }
     view.append(row);
   }
 }
@@ -609,13 +868,101 @@ function recordSummary(record) {
     .join(" · ");
 }
 
+async function insights(view) {
+  if (!currentUser) return view.append(link("登录后查看统计", "account"));
+  const [stats, suggestions] = await Promise.all([
+    api("/me/statistics"),
+    api("/me/recommendations"),
+  ]);
+  view.append(
+    element("h2", "观影统计"),
+    link("返回我的记录", "me"),
+    element(
+      "article",
+      element(
+        "h3",
+        `看过 ${stats.films} 部 · 记录 ${stats.visits} 次 · 重看 ${stats.rewatches} 次`,
+      ),
+      element("p", "看过按电影去重，次数按日记统计，重看按手动标记统计。"),
+      element(
+        "p",
+        `当前均分 ${stats.average ?? "暂无"} · ${stats.distribution.map((n, i) => `${i + 1} 星 ${n} 部`).join(" / ")}`,
+      ),
+    ),
+  );
+  if (stats.months.length) {
+    const periods = (rows) =>
+      rows.map((r) => r.period + " · " + r.visits + " 次").join("　");
+    view.append(
+      element("h3", "观影日历"),
+      element("p", periods(stats.years)),
+      element(
+        "details",
+        element("summary", "按月查看"),
+        element("p", periods(stats.months)),
+      ),
+    );
+  }
+  if (stats.tags.length)
+    view.append(
+      element("h3", "常看类型"),
+      element(
+        "p",
+        stats.tags.map((t) => t.name + " " + t.films + " 部").join(" · "),
+      ),
+    );
+  for (const role of ["director", "actor"]) {
+    const people = stats.people.filter((p) => p.role === role);
+    if (people.length)
+      view.append(
+        element("h3", "常看的" + creditRoles[role]),
+        element(
+          "div",
+          ...people.flatMap((p) => [
+            link(p.name, `person/${p.id}`),
+            `（${p.films} 部）　`,
+          ]),
+        ),
+      );
+  }
+  view.append(
+    element("h2", "为你推荐"),
+    element(
+      "p",
+      "优先参考与你评分相近的用户给出的高分，再看你喜欢的导演、类型和站内评分。",
+    ),
+  );
+  if (!suggestions.length)
+    view.append(element("p", "暂无推荐，试试给喜欢的电影打分。"));
+  for (const w of suggestions) {
+    const reasons = [
+      w.supporters && w.supporters + " 位口味相近的用户给了高分",
+      w.directors.length && "同导演：" + w.directors.join("、"),
+      w.tags.length && "相同类型：" + w.tags.join("、"),
+      w.average_rating >= 4 &&
+        `站内 ${w.average_rating} 星（${w.rating_count} 人）`,
+    ].filter(Boolean);
+    view.append(
+      element(
+        "article",
+        link(w.title, `work/${w.id}`),
+        element("p", reasons.join(" · ")),
+      ),
+    );
+  }
+}
+
 async function me(view) {
   if (!currentUser) {
     view.append(link("登录后查看个人记录", "account"));
     return;
   }
   const [records, feed] = await Promise.all([api("/me"), api("/me/feed")]);
-  view.append(element("h2", "我的记录"), element("h3", "观影记录"));
+  view.append(
+    element("h2", "我的记录"),
+    link("观影统计与推荐", "insights"),
+    element("h3", "观影记录"),
+  );
   if (!records.work_records.length) view.append(element("p", "暂无观影记录"));
   for (const record of records.work_records) {
     view.append(
@@ -633,7 +980,9 @@ async function me(view) {
       element(
         "p",
         link(event.title, `work/${event.work_id}`),
-        ` · ${event.nickname} · ${event.body ?? `${event.stars} 星`}`,
+        " · ",
+        link(event.nickname, "people/" + event.user_id),
+        " · " + (event.body ?? `${event.stars} 星`),
       ),
     );
   }
@@ -742,6 +1091,7 @@ const views = {
   people,
   person: personDetail,
   me,
+  insights,
   record: recordDetail,
   account: accountView,
   ranking: async (view) => {

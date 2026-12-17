@@ -1,4 +1,4 @@
-import { cleanText, escapeLike, positiveId } from "./http.js";
+import { cleanText, escapeLike, positiveId, HttpError } from "./http.js";
 import { matchPersonNames } from "./person-name-search.js";
 
 const pageSize = 24;
@@ -25,7 +25,7 @@ const searchSql = `
       (substring(p.name FROM '^([^ ]*[一-龯][^ ]*) [A-Za-z]')),
       (substring(p.name FROM '^[^ ]*[一-龯][^ ]* ([A-Za-z].*)$'))
     ) aliases(label)
-    WHERE label IS NOT NULL
+    WHERE label IS NOT NULL AND EXISTS (SELECT FROM work_credits wc WHERE wc.person_id = p.id)
     UNION ALL
     SELECT 'collection', id, name FROM collections
     UNION ALL
@@ -33,7 +33,7 @@ const searchSql = `
   ), normalized_names AS (
     SELECT type, id, label,
       regexp_replace(lower(label), '[^[:alnum:]]', '', 'g') AS compact
-    FROM names
+    FROM names WHERE $1 <> ''
   ), scored_names AS (
     SELECT n.type, n.id, n.compact,
       CASE WHEN lower(n.label) = lower($1) OR (q.compact <> '' AND n.compact = q.compact) THEN 0
@@ -49,7 +49,7 @@ const searchSql = `
       UNION ALL
       SELECT type, id, rank FROM phonetic_matches
     ) hits GROUP BY type, id
-  ), person_names_for_collections AS (
+  ), person_names_for_collections AS MATERIALIZED (
     SELECT DISTINCT n.compact
     FROM normalized_names n JOIN direct_matches m ON m.type = n.type AND m.id = n.id
     WHERE n.type = 'person' AND char_length(n.compact) >= 3
@@ -65,7 +65,7 @@ const searchSql = `
         ORDER BY p.rank, wc.role, p.id) AS credits
     FROM matching_people p JOIN work_credits wc ON wc.person_id = p.id
     GROUP BY wc.work_id
-  ), matches AS (
+  ), raw_matches AS (
     SELECT id, name AS title, rank, 0 AS type_order,
       jsonb_build_object('id', id, 'type', 'person', 'title', name) AS item
     FROM matching_people
@@ -86,10 +86,27 @@ const searchSql = `
         'release_year', w.release_year, 'matching_credits', COALESCE(cm.credits, '[]'::jsonb))
     FROM works w LEFT JOIN credit_matches cm ON cm.work_id = w.id
     LEFT JOIN direct_matches m ON m.type = 'work' AND m.id = w.id
-    WHERE (m.id IS NOT NULL OR cm.work_id IS NOT NULL)
+    WHERE ($1 = '' OR m.id IS NOT NULL OR cm.work_id IS NOT NULL)
       AND ($3::int IS NULL OR EXISTS (
         SELECT 1 FROM work_tags wt WHERE wt.work_id = w.id AND wt.tag_id = $3
       ))
+  ), matches AS (
+    SELECT r.title,r.id,r.type_order,r.rank,
+      CASE $11 WHEN 'new' THEN w.release_year WHEN 'old' THEN -w.release_year
+        WHEN 'douban' THEN ws.source_rating WHEN 'site' THEN st.average_rating
+        WHEN 'popular' THEN st.rating_count END AS priority,
+      CASE WHEN w.id IS NULL THEN r.item ELSE r.item || jsonb_build_object(
+        'source_rating',ws.source_rating,'average_rating',st.average_rating,
+        'rating_count',st.rating_count,'tags',ARRAY(SELECT t.name FROM work_tags wt
+          JOIN tags t ON t.id=wt.tag_id WHERE wt.work_id=w.id ORDER BY t.name)) END AS item
+    FROM raw_matches r LEFT JOIN works w ON r.type_order=1 AND w.id=r.id
+    LEFT JOIN work_sources ws ON ws.work_id=w.id
+    LEFT JOIN work_rating_stats st ON st.work_id=w.id
+    WHERE NOT $12::boolean OR (
+      w.release_year BETWEEN $7 AND $8 AND ws.source_rating >= $9
+      AND NOT EXISTS (SELECT FROM unnest($10::int[]) wanted
+        WHERE NOT EXISTS (SELECT FROM work_tags wt WHERE wt.work_id=w.id AND wt.tag_id=wanted))
+    )
   ), counts AS (
     SELECT count(*)::int AS total, ((count(*) + $4::int - 1) / $4)::int AS total_pages
     FROM matches
@@ -98,24 +115,60 @@ const searchSql = `
     FROM counts
   )
   SELECT total, page, total_pages AS "totalPages", $4::int AS "pageSize",
-    (SELECT COALESCE(jsonb_agg(result.item ORDER BY result.rank, result.type_order,
+    (SELECT COALESCE(jsonb_agg(result.item ORDER BY result.priority DESC NULLS LAST, result.rank, result.type_order,
         result.title, result.id), '[]'::jsonb)
      FROM (
-       SELECT * FROM matches ORDER BY rank, type_order, title, id
+       SELECT * FROM matches ORDER BY priority DESC NULLS LAST, rank, type_order, title, id
        LIMIT $4 OFFSET ((SELECT page FROM pagination) - 1) * $4
      ) result) AS items
   FROM pagination`;
 
 export function configureSearch(router, pool) {
   router.get("/search", async (req, res) => {
-    const query = cleanText(req.query.q, "关键词", 100);
+    const { from, to, min, genres, sort = "relevance" } = req.query;
+    const filtered = [from, to, min, genres, req.query.sort].some(
+      (v) => v !== undefined,
+    );
+    const query =
+      filtered && req.query.q === undefined
+        ? ""
+        : cleanText(req.query.q, "关键词", 100);
+    const start = from === undefined ? 1800 : positiveId(from);
+    const end = to === undefined ? 2200 : positiveId(to);
+    if (start < 1800 || end > 2200 || start > end)
+      throw new HttpError(400, "请检查起止年份");
+    if (
+      min !== undefined &&
+      (typeof min !== "string" ||
+        !/^(?:[0-9](?:[.][0-9])?|10(?:[.]0)?)$/.test(min))
+    )
+      throw new HttpError(400, "豆瓣评分需在 0 到 10 之间");
+    if (
+      !["relevance", "new", "old", "site", "douban", "popular"].includes(sort)
+    )
+      throw new HttpError(400, "排序方式无效");
+    const ids =
+      genres === undefined
+        ? []
+        : cleanText(genres, "类型", 400).split(",").map(positiveId);
     const tag = req.query.tag === undefined ? null : positiveId(req.query.tag);
     const page = req.query.page === undefined ? 1 : positiveId(req.query.page);
     const phoneticMatches = await matchPersonNames(pool, query);
     const {
       rows: [results],
     } = await pool.query(searchSql, [
-      query, escapeLike(query), tag, pageSize, page, JSON.stringify(phoneticMatches),
+      query,
+      escapeLike(query),
+      tag,
+      pageSize,
+      page,
+      JSON.stringify(phoneticMatches),
+      start,
+      end,
+      min ?? 0,
+      ids,
+      sort,
+      filtered,
     ]);
     res.json(results);
   });

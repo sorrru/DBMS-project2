@@ -84,6 +84,17 @@ export function configureCommunity(router, pool) {
     });
   });
 
+  router.get("/me/collections/:workId", requireUser, async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT c.id, c.name, cw.recommendation
+       FROM collections c LEFT JOIN collection_works cw
+         ON cw.collection_id = c.id AND cw.work_id = $2
+       WHERE c.owner_id = $1 ORDER BY c.id DESC`,
+      [req.user.id, positiveId(req.params.workId)],
+    );
+    res.json(rows);
+  });
+
   router.get("/collections", async (_req, res) => {
     const { rows } = await pool.query(
       `SELECT c.*, u.nickname FROM collections c JOIN users u ON c.owner_id = u.id
@@ -114,8 +125,21 @@ export function configureCommunity(router, pool) {
     const description = cleanText(req.body?.description ?? "", "简介", 500, 0);
     const collection = await requireRow(
       pool.query(
-        "INSERT INTO collections (owner_id, name, description) VALUES ($1, $2, $3) RETURNING *",
-        [req.user.id, name, description],
+        `WITH created AS (
+           INSERT INTO collections (owner_id, name, description) VALUES ($1, $2, $3) RETURNING *
+         ), added AS (
+           INSERT INTO collection_works (collection_id, work_id, recommendation)
+           SELECT id, $4::integer, $5 FROM created WHERE $4 IS NOT NULL
+         ) SELECT * FROM created`,
+        [
+          req.user.id,
+          name,
+          description,
+          req.body.work_id == null
+            ? null
+            : positiveId(String(req.body.work_id)),
+          cleanText(req.body.recommendation ?? "", "推荐语", 500, 0),
+        ],
       ),
     );
     res.status(201).json(collection);
@@ -138,10 +162,13 @@ export function configureCommunity(router, pool) {
     async (req, res) => {
       await requireRow(
         pool.query(
-          `INSERT INTO collection_works (collection_id, work_id, recommendation)
-       SELECT id, $3, $4 FROM collections WHERE id = $1 AND owner_id = $2
-       ON CONFLICT (collection_id, work_id) DO UPDATE SET recommendation = EXCLUDED.recommendation
-       RETURNING work_id`,
+          `WITH owned AS (
+             SELECT id FROM collections WHERE id = $1 AND owner_id = $2
+           ), added AS (
+             INSERT INTO collection_works (collection_id, work_id, recommendation)
+             SELECT id, $3, $4 FROM owned
+             ON CONFLICT (collection_id, work_id) DO NOTHING
+           ) SELECT id FROM owned`,
           [
             positiveId(req.params.id),
             req.user.id,
@@ -150,6 +177,28 @@ export function configureCommunity(router, pool) {
           ],
         ),
         "片单不存在或无操作权限",
+      );
+      res.sendStatus(204);
+    },
+  );
+
+  router.patch(
+    "/collections/:id/works/:workId",
+    requireUser,
+    async (req, res) => {
+      await requireRow(
+        pool.query(
+          `UPDATE collection_works cw SET recommendation = $4 FROM collections c
+       WHERE c.id = cw.collection_id AND c.id = $1 AND c.owner_id = $2
+         AND cw.work_id = $3 RETURNING cw.work_id`,
+          [
+            positiveId(req.params.id),
+            req.user.id,
+            positiveId(req.params.workId),
+            cleanText(req.body?.recommendation, "推荐语", 500, 0),
+          ],
+        ),
+        "条目不存在或无操作权限",
       );
       res.sendStatus(204);
     },

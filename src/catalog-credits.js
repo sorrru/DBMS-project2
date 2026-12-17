@@ -1,6 +1,4 @@
-function creditName(name) {
-  return name.replace(/\s+主(?:演)?\.{3}$/, "");
-}
+import { creditName } from "./catalog-clean.js";
 
 function chineseName(name) {
   return name.match(/^(\p{Script=Han}\S*)\s+\p{Script=Latin}/u)?.[1] ?? name;

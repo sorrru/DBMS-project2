@@ -139,7 +139,7 @@ erDiagram
 | `tags`                 | `id integer` 主键；`name text` 唯一且非空白。                                                                                                                                                                                                                           |
 | `work_tags`            | `work_id integer` 及 `tag_id integer` 为外键和联合主键。                                                                                                                                                                                                                |
 | `work_statuses`        | `user_id integer`、`work_id integer` 为外键和联合主键；`status text` 取 `want`、`watching` 或 `watched`。                                                                                                                                                               |
-| `watch_logs`           | `id integer` 主键；`user_id integer`、`work_id integer` 为外键；`watched_on date` 限 0001–9999 年的有效日期；`is_rewatch boolean` 默认假；`stars smallint` 存此次观影的选填星级，范围 1–5。                                                                             |
+| `watch_logs`           | `id integer` 主键；`user_id integer`、`work_id integer` 为外键；`watched_on date` 限 0001–9999 年的有效日期；`is_rewatch boolean` 默认假；`stars smallint` 可空，存此次观影的选填星级，范围 1–5。                                                                             |
 | `ratings`              | `user_id integer` 和 `work_id integer` 为外键和联合主键；`stars smallint` 范围 1–5；`created_at` 原始发表时间；`updated_at` 最近修改时间。接口校验输入为整数，避免数据库把数值表达式转换成整数时发生四舍五入。 可空的 `watch_log_id integer` 记录当前评分来自哪次观影。 |
 | `reviews`              | `id integer` 主键；`user_id integer` 必填用户外键，发表后不可更换；`work_id integer` 作品外键；`body text` 去空白后长 1–500；`created_at`、`updated_at`。 可空且唯一的 `watch_log_id integer` 关联观影记录，每份观影记录最多一条短评。                                  |
 | `review_likes`         | `review_id integer` 和 `user_id integer` 为外键与联合主键；`created_at`。触发器禁止作者给自己的短评点赞。                                                                                                                                                               |
@@ -211,3 +211,19 @@ erDiagram
 全站榜单需要聚合站内评分。当前演示规模采用即时计算，增删改评分提交后即可看到最新结果。数据扩大后，先用 `EXPLAIN (ANALYZE, BUFFERS)` 检查榜单和详情的实际开销。可接受刷新延迟时可采用物化视图，需要即时一致时可以在评分写事务中维护作品的计数、总分和星级计数，再核对汇总与源表的差异。[PostgreSQL 物化视图文档](https://www.postgresql.org/docs/17/rules-materializedviews.html)
 
 清洗数据的作品、来源、标签、演职员和摘录在同一事务内导入。以作品来源 URL、人员身份键和摘录来源键确定身份，重复导入保留用户评分、短评、点赞与片单。授权操作在 SQL 中使用会话用户限定归属。
+
+### 个人统计、推荐和片单写入
+
+[统计和推荐 SQL](../src/insights.js) 均从登录会话取得用户 ID。看过状态与日记里的作品 ID 用 UNION 去重，再关联标签和演职员，按角色用 ROW_NUMBER 选参与电影数最多的三人。同名人物按 ID 区分。年度和月度按日记日期统计，重看只计显式勾选的记录。评分来自 ratings，使用 generate_series 补齐零票星级。各项独立聚合，避免多次重看和多个标签相乘。
+
+推荐先取当前四、五星作品的导演与类型集合，通过 NOT EXISTS 排除看过、已有日记或评分的作品。按相似用户的高分支持人数降序，再按是否同导演、共同类型数、站内均分、评分人数，最后按作品 ID 升序稳定排序。没有相似用户支持且没有内容共同点的作品需站内均分至少四星才入选。最多显示六部，展示实际命中原因，不使用豆瓣来源评分。
+
+片单新建与加入首部作品使用同一条含数据修改的 WITH 语句，外键失败时一起回滚。重复加入由联合主键和 ON CONFLICT DO NOTHING 保护。修改推荐语单独走 PATCH 并校验所有者。查询使用 LEFT JOIN，未加入返回 null，已加入而无推荐语返回空串。
+
+### 组合查询与协同推荐
+
+搜索保留人物、作品、片单的统一匹配。筛选模式在分页前按作品过滤，双层 NOT EXISTS 确认没有缺少的所选标签。发行年份和来源评分使用闭区间。排序键在服务端校验后交给 CASE 选择，未评分排在有评分之后，同分保留相关性、片名及 ID 顺序。旧版 tag 参数仍仅约束混合结果中的电影，新版 genres 参数切换为只看电影。片单关联使用 MATERIALIZED 固定本次查询中命中人物的名称集合。
+
+评分表按作品 ID 自连接，同一用户对一部作品至多一条评分，因此每对用户的共同评分数无需再次去重。至少有五部共同评分、平均绝对星差不超过一星、Pearson 相关系数至少 0.5 时才认定为相似。评分恒定时相关系数为空，不计入。按作品聚合这些用户的四星及五星评价，接口只返回支持人数。共同导演与类型先分别按电影聚合，再连接到候选作品，避免按候选反复遍历演职关系。
+
+公开用户页按用户主键查询。共同评分数只与当前会话用户比较，访客返回零。高分偏好、最近五条评分与短评、公开片单及关注计数分别查询，不返回观影日记、日期、重看字段或密码摘要。

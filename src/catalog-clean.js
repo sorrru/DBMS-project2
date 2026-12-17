@@ -1,15 +1,15 @@
-// Snapshot excerpts may end midway through the serialized list or escape.
-export function cleanExcerpt(text) {
-  if (!text.startsWith("['")) return text;
-  const truncated = !text.endsWith("']");
-  const body = text
-    .slice(2)
-    .replace(/(?:'\]|…)$/, "")
-    .replace(/\\(?:[rn]|$)/g, " ")
-    .replace(/\s+'$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return truncated && !body.endsWith("…") ? body + "…" : body;
+// The sample limit applies to the number of comments, never to their text.
+export function readComments(page) {
+  const comments = [];
+  for (const row of page(".comment-item[data-cid]")) {
+    const id = page(row).attr("data-cid");
+    const content = page(row).find(".short").first().clone();
+    content.find("br").replaceWith("\n");
+    const excerpt = content.text().trim();
+    if (/^\d+$/.test(id) && excerpt) comments.push({ id, excerpt });
+    if (comments.length === 2) break;
+  }
+  return comments;
 }
 
 export function creditName(name) {

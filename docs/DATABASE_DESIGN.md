@@ -1,4 +1,4 @@
-# 新豆瓣 PostgreSQL 数据库设计
+# mailboxd PostgreSQL 数据库设计
 
 本版支持电影目录、评分与短评、片单、关注动态和观影日记。建表定义见 [schema.sql](../schema.sql)，旧版数据迁移见 [目录拆表](../migrations/002_normalize_catalog.sql)与[观影记录关联](../migrations/003_unified_watch_entries.sql)。
 
@@ -143,7 +143,7 @@ erDiagram
 | `ratings`              | `user_id integer` 和 `work_id integer` 为外键和联合主键；`stars smallint` 范围 1–5；`created_at` 原始发表时间；`updated_at` 最近修改时间。接口校验输入为整数，避免数据库把数值表达式转换成整数时发生四舍五入。 可空的 `watch_log_id integer` 记录当前评分来自哪次观影。 |
 | `reviews`              | `id integer` 主键；`user_id integer` 必填用户外键，发表后不可更换；`work_id integer` 作品外键；`body text` 去空白后长 1–500；`created_at`、`updated_at`。 可空且唯一的 `watch_log_id integer` 关联观影记录，每份观影记录最多一条短评。                                  |
 | `review_likes`         | `review_id integer` 和 `user_id integer` 为外键与联合主键；`created_at`。触发器禁止作者给自己的短评点赞。                                                                                                                                                               |
-| `imported_quotes`      | `id integer` 主键；`work_id integer` 作品外键；`body text` 去空白后长 1–500；`source_key text` 唯一来源键；`source_url text` 原地址；`source_kind text` 限 `short_comment` 或 `top250_quote`；`created_at`、`updated_at`。                                              |
+| `imported_quotes`      | `id integer` 主键；`work_id integer` 作品外键；`body text` 去除首尾空格后非空，允许超过 500 字的历史原文；`source_key text` 唯一来源键；`source_url text` 原地址；`source_kind text` 限 `short_comment` 或 `top250_quote`；`created_at`、`updated_at`。                                              |
 | `imported_quote_likes` | `quote_id integer` 和 `user_id integer` 为外键与联合主键；`created_at`。                                                                                                                                                                                                |
 | `follows`              | `follower_id integer`、`followed_id integer` 都指向用户且构成主键，CHECK 拒绝自关注；`created_at`。                                                                                                                                                                     |
 | `collections`          | `id integer` 主键；`owner_id integer` 用户外键；`name text` 去空白后长 1–100；`description text` 默认空字符串，最多 500 字；`created_at`。                                                                                                                              |

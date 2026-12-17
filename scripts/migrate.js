@@ -15,7 +15,11 @@ try {
             EXISTS (
               SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('work_credits')
               AND conname = 'work_credits_supported_role'
-            ) AS screenwriter_credits`,
+            ) AS screenwriter_credits,
+            EXISTS (
+              SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('imported_quotes')
+              AND conname = 'imported_quotes_body_nonblank'
+            ) AS full_quotes`,
   );
   if (!version.initialized) throw new Error("空库请先使用 npm run db:init");
 
@@ -25,6 +29,8 @@ try {
     migrations.push("003_unified_watch_entries.sql");
   if (!version.screenwriter_credits)
     migrations.push("004_screenwriter_credits.sql");
+
+  if (!version.full_quotes) migrations.push("005_imported_quote_body.sql");
 
   for (const file of migrations) {
     const sql = await readFile(

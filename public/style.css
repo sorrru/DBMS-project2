@@ -99,3 +99,8 @@ summary {
   font-size: 0.8rem;
   cursor: pointer;
 }
+
+.imported-quote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

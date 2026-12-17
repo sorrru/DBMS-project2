@@ -1,4 +1,4 @@
-# 新豆瓣 · DBMS 大作业二
+# mailboxd · 电影评分与兴趣社区
 
 电影评分与兴趣社区课程项目。Node.js 24 + Express + PostgreSQL 17，使用原生 HTML/JS 演示。功能包括作品搜索与标签筛选、演职员展示、观影日记、评分、短评、片单和关注动态。
 
@@ -21,9 +21,9 @@ npm start
 
 作品详情里的导演、演员和编剧姓名可点开人物主页。主页按发行年份倒序列出该人物参与的站内电影；同一部电影只列一次，并显示该人物在其中的所有已收录角色。
 
-电影页的搜索框同时查片名、人物姓名和公开片单名称。支持忽略间隔点与空格，也可查英文名。直接匹配优先，人物搜索还接受已收录的地区译名。至少 3 个汉字的人名可按完整姓名或译名的姓氏部分比对无声调拼音。近音匹配要求至少 4 个汉字、只差一个音节且原位相同的汉字至少有两个。原有的 6–32 字符单字编辑容错同样适用。搜索命中后显示目录姓名，并带出相关电影和片单。每页 24 条。选择筛选条件或排序后仅显示匹配的电影，移除条件可恢复混合结果。可输入「库布力克」或「希治阁」体验。
+电影页的搜索框可同时搜索电影、人物和公开片单，每页显示 24 条结果。选择筛选条件或排序后仅显示匹配的电影，清除筛选可恢复混合结果。
 
-地区译名参考台湾国家电影及视听文化中心《[库柏力克专题](https://www.tfai.org.tw/zh/event/detail/2c95808281cd76af0181cdf21be70006)》《[星际穿越](https://www.tfai.org.tw/en/program/movieDetail/2c9680829428366a019526e07ff80208)》和[香港电影资料馆的希治阁放映公告](https://www.info.gov.hk/gia/general/201307/25/P201307240651.htm)。
+人物搜索支持中英文姓名、常见译名、同音字及近音字匹配，搜索结果统一展示数据库中收录的标准姓名。
 
 ### 一键导入课程演示数据
 
@@ -49,12 +49,13 @@ npm start
 
 ## 数据采集
 
-本地启动可直接导入已清洗的 [200 部电影](data/movies.json)。片名、年代、导演、标签、初始评分和可用的榜单摘语来自 [豆瓣电影 Top 250](https://movie.douban.com/top250) 的前八个公开分页。每部电影至少有一条公开短评摘录。
+本地启动可直接导入已清洗的 [200 部电影](data/movies.json)。片名、年代、导演、标签、初始评分和可用的榜单摘语来自 [豆瓣电影 Top 250](https://movie.douban.com/top250) 的前八个公开分页。每部电影至少有一条公开短评。
 
-- 已浏览器核对的 10 部电影保留原有简介和两条短评摘录。其余作品的简介从公开教育用 [Douban Movie Dataset（2025）](https://github.com/dengfuping/douban-movies-spider/blob/main/data/DATASET.md#license) 按作品 ID 匹配并保留简短节选。
+- 已浏览器核对的 10 部电影保留原有简介和两条短评。其余作品的简介从公开教育用 [Douban Movie Dataset（2025）](https://github.com/dengfuping/douban-movies-spider/blob/main/data/DATASET.md#license) 按作品 ID 匹配并保留简短节选。
 - [演职员补充快照](data/credit-snapshot.json)提取自同一数据集的 `douban_top250_movies.csv`。按豆瓣作品 ID 选取现有 200 部电影，只保存 `actors` 和 `screenwriters`，每部 4–5 位演员和 1 位编剧。`db:import` 自动合并原目录与快照，保留原导演。快照只提供姓名，现有中英对照名唯一时合并中文简称。同名人物需要来源人物 ID 才能可靠区分。
-- 149 部影片的短评摘录来自 [iphysresearch 的公开历史短评快照](https://github.com/iphysresearch/TOP250movie_douban/tree/master/douban_movie/data)（[BSD 2-Clause，Copyright © 2018 土豆](data/LICENSE-TOP250movie_douban.txt)）。另有 41 部在豆瓣公开短评页补采。清洗文件保留原始短评链接与小段文本。摘语和实际短评分别标为 `top250_quote` 和 `short_comment`。
-- 清洗从榜单取首个发行年份并去掉地区或重映标记，将多标签、多人导演规范化。补充快照中只保留导入所需的简介、演职员和短评摘录等字段。榜单排序和评分会变化，仓库文件保留采集日的值。
+- 2026-12-17 按影片和短评 ID 核对 210 条短评。60 条取自豆瓣电影公开短评页，150 条取自 [iphysresearch 历史快照](https://github.com/iphysresearch/TOP250movie_douban/tree/0c6734620ce3d06cddd46de5d48ffb7f79fb62ae/douban_movie/data)（[BSD 2-Clause，Copyright © 2018 土豆](data/LICENSE-TOP250movie_douban.txt)）。保留对应版本正文、原链接和段落，历史版本可能与当前页面不同。原链接可能因原站下架或访问限制而失效。短评和榜单摘语分别标为 `short_comment` 和 `top250_quote`。
+- 采集短评已取消 25 字截断。旧库先执行 `npm run db:migrate` 应用 005，再运行 `npm run db:import` 原位更新相同来源键的正文，保留点赞。已有千部库也执行这两步，重复执行 db:scale 会跳过已经导入的模拟批次。
+- 清洗从榜单取首个发行年份并去掉地区或重映标记，将多标签、多人导演规范化。补充快照中只保留导入所需的简介、演职员和短评正文等字段。榜单排序和评分会变化，仓库文件保留采集日的值。
 
 ```sh
 npm run data:collect

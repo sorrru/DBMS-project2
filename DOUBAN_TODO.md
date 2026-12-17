@@ -1,4 +1,4 @@
-# 大作业二 · 新豆瓣待办清单
+# 大作业二 · mailboxd 待办清单
 
 完成并保存证据后再勾选。硬性要求与 AI 留档模板见 [作业约束](DOUBAN_REQUIREMENTS.md)。评分为 PostgreSQL 设计和文档 55 分、后端与本地运行 20 分、AI 使用说明 15 分、测试与报告 10 分。
 
@@ -6,8 +6,8 @@
 
 ## 0 · 开始留档
 
-- [x] 确定新豆瓣本地工作路径与运行方式。代码与日志存放于 `DBMS/douban/`，本地使用 Node.js 24 和 PostgreSQL 17。项目独立发布到 [DBMS-project2](https://github.com/sorrru/DBMS-project2)，运行文件位于仓库根目录。
-- [x] 在新豆瓣项目内建立 `docs/AI_USAGE_LOG.md`，按约束文件的模板记录真实互动。从这次需求分析开始，保存原始 Prompt、AI 给出的两份文档，并在 AI-004 记录后续数据库设计审阅通过。
+- [x] 确定 mailboxd 本地工作路径与运行方式。代码与日志存放于 `DBMS/douban/`，本地使用 Node.js 24 和 PostgreSQL 17。项目独立发布到 [DBMS-project2](https://github.com/sorrru/DBMS-project2)，运行文件位于仓库根目录。
+- [x] 在 mailboxd 项目内建立 `docs/AI_USAGE_LOG.md`，按约束文件的模板记录真实互动。从这次需求分析开始，保存原始 Prompt、AI 给出的两份文档，并在 AI-004 记录后续数据库设计审阅通过。
 - [ ] 在水杉核对截止时间、报告文件格式及仓库访问要求。
 
 ## 1 · 准备豆瓣示例数据
@@ -77,4 +77,5 @@
 - [x] 本人确认 AI-016 和 AI-017 两轮改动，审阅记录见 AI-018。
 - [x] 通过 SSH 发布项目到 [DBMS-project2 的 `main`](https://github.com/sorrru/DBMS-project2/tree/main)，已通过 GitHub 匿名接口核对代码、数据和文档。
 - [x] 本人审阅通过 AI-020 至 AI-022 的改动及文档，确认原文见 AI-023。
+- [x] 本人审阅通过 AI-024 和 AI-025，确认原文见 AI-026。
 - [ ] 最后将项目完成报告提交至水杉，确认平台显示提交成功。

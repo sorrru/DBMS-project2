@@ -104,7 +104,7 @@ CREATE INDEX review_likes_user_idx ON review_likes (user_id);
 CREATE TABLE imported_quotes (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     work_id integer NOT NULL REFERENCES works ON DELETE CASCADE,
-    body text NOT NULL CHECK (char_length(btrim(body)) BETWEEN 1 AND 500),
+    body text NOT NULL CONSTRAINT imported_quotes_body_nonblank CHECK (btrim(body) <> ''),
     source_key text NOT NULL UNIQUE,
     source_url text NOT NULL,
     source_kind text NOT NULL CHECK (source_kind IN ('short_comment', 'top250_quote')),

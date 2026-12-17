@@ -1,7 +1,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { cleanExcerpt, creditName } from "../src/catalog-clean.js";
+import { creditName, readComments } from "../src/catalog-clean.js";
 import { load } from "cheerio";
 
 const topUrl = "https://movie.douban.com/top250";
@@ -110,7 +110,7 @@ function shortComment({ id, excerpt }) {
     sourceKey: `douban-comment-${id}`,
     sourceUrl: `https://movie.douban.com/comment/${id}/`,
     kind: "short_comment",
-    body: cleanExcerpt(excerpt),
+    body: excerpt.trim(),
   };
 }
 
@@ -155,22 +155,14 @@ async function enrich({
   );
   const commentPage = await localPage(`${id}-comments.html`);
   if (commentPage) {
-    const found = [];
-    for (const row of commentPage(".comment-item[data-cid]").slice(0, 2)) {
-      const commentId = commentPage(row).attr("data-cid");
-      const excerpt = Array.from(
-        normalized(commentPage(row).find(".short").text()),
-      )
-        .slice(0, 25)
-        .join("");
-      if (/^\d+$/.test(commentId) && excerpt)
-        found.push(shortComment({ id: commentId, excerpt }));
+    // Keep verified source IDs and full texts if a page only shows a preview.
+    const saved = new Map(reviews.map((r) => [r.sourceKey, r]));
+    for (const review of readComments(commentPage).map(shortComment)) {
+      const previous = saved.get(review.sourceKey);
+      if (!previous || review.body.length > previous.body.length)
+        saved.set(review.sourceKey, review);
     }
-    reviews = Array.from(
-      new Map(
-        [...reviews, ...found].map((review) => [review.sourceKey, review]),
-      ).values(),
-    );
+    reviews = [...saved.values()];
   }
   if (quote)
     reviews.push({
@@ -233,7 +225,7 @@ await writeFile(
   JSON.stringify(movies, null, 2) + "\n",
 );
 console.log(
-  `已保存 ${movies.length} 部电影，短评摘录 ${comments.length} 条，暂无可核对短评的电影 ${missingComments.length} 部`,
+  `已保存 ${movies.length} 部电影，短评 ${comments.length} 条，暂无可核对短评的电影 ${missingComments.length} 部`,
 );
 if (missingComments.length)
   console.log(

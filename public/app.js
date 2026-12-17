@@ -489,12 +489,14 @@ async function workDetail(view, id) {
   for (const quote of work.imported_quotes) {
     const source = element(
       "a",
-      quote.source_kind === "top250_quote" ? "豆瓣榜单摘语" : "豆瓣短评摘录",
+      quote.source_kind === "top250_quote" ? "豆瓣榜单摘语" : "豆瓣短评原链接",
     );
     source.href = quote.source_url;
+    const body = element("p", quote.body);
+    body.className = "imported-quote";
     const card = element(
       "article",
-      element("p", quote.body),
+      body,
       source,
       element("p", `${quote.like_count} 人觉得有用`),
     );

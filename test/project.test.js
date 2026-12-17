@@ -150,7 +150,9 @@ test("游客搜索与标签筛选，静态演示页面可访问", async () => {
   assert.ok(filtered.some((row) => row.id === work.id));
   assert.ok(filtered.every((row) => row.tags.includes(tag.name)));
   assert.deepEqual((await request("/works?q=%25")).payload, []);
-  assert.match(await (await fetch(origin)).text(), /<title>新豆瓣<\/title>/);
+  const html = await (await fetch(origin)).text();
+  assert.match(html, /<title>mailboxd<\/title>/);
+  assert.match(html, /<h1>mailboxd<\/h1>/);
   assert.equal((await fetch(`${origin}/app.js`)).status, 200);
 });
 
@@ -1065,14 +1067,22 @@ test("旧库无作品的人物不进入直接与拼音搜索", async () => {
 });
 
 test("清洗截断姓名及短评，重复导入保留来源点赞", async () => {
-  const { cleanExcerpt } = await import("../src/catalog-clean.js");
-  assert.equal(cleanExcerpt("[' 一段话\\n ']"), "一段话");
-  assert.equal(cleanExcerpt("[' 一段话\\…"), "一段话…");
+  const { readComments } = await import("../src/catalog-clean.js");
+  const { load } = await import("cheerio");
+  const long = "完整正文".repeat(150);
+  const page = load(
+    `<div class="comment-item" data-cid="42"><span class="short">${long}<br>末尾</span></div>`,
+  );
+  assert.deepEqual(readComments(page), [
+    { id: "42", excerpt: long + "\n末尾" },
+  ]);
   const q = movies
     .flatMap((w) => w.reviews)
     .filter((r) => r.kind === "short_comment");
   assert.equal(q.length, 210);
   assert.ok(q.every((r) => r.body && !/^\[|\\[nr]/.test(r.body)));
+  const longest = q.reduce((a, b) => (a.body.length > b.body.length ? a : b));
+  assert.ok(longest.body.length > 500);
   const movie = movies.find((w) => w.title === "窃听风暴");
   const old = movie.credits.find((c) => c.role === "director").name + " &n...";
   await pool.query(
@@ -1080,11 +1090,11 @@ test("清洗截断姓名及短评，重复导入保留来源点赞", async () =>
     INSERT INTO work_credits SELECT w.id,legacy.id,'director' FROM legacy, works w WHERE w.title='窃听风暴'`,
     ["credit:" + old, old],
   );
-  const key = movie.reviews.find((r) => r.kind === "short_comment").sourceKey;
+  const key = longest.sourceKey;
   const {
     rows: [quote],
   } = await pool.query(
-    "UPDATE imported_quotes SET body='old' WHERE source_key=$1 RETURNING id",
+    "UPDATE imported_quotes SET body='old' WHERE source_key=$1 RETURNING id,source_url",
     [key],
   );
   await asBob("/imported-quotes/" + quote.id + "/likes", {
@@ -1103,8 +1113,8 @@ test("清洗截断姓名及短评，重复导入保留来源点赞", async () =>
   assert.equal(
     (
       await pool.query(
-        "SELECT FROM imported_quotes q JOIN imported_quote_likes l ON l.quote_id=q.id WHERE q.id=$1 AND q.body <> 'old' AND l.user_id=$2",
-        [quote.id, bob.id],
+        "SELECT FROM imported_quotes q JOIN imported_quote_likes l ON l.quote_id=q.id WHERE q.id=$1 AND q.body = $3 AND q.source_url = $4 AND q.source_key = $5 AND l.user_id=$2",
+        [quote.id, bob.id, longest.body, quote.source_url, key],
       )
     ).rowCount,
     1,

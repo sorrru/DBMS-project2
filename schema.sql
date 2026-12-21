@@ -160,12 +160,15 @@ CREATE INDEX watch_logs_work_idx ON watch_logs (work_id);
 
 ALTER TABLE watch_logs
     ADD COLUMN stars smallint CHECK (stars BETWEEN 1 AND 5),
-    ADD CONSTRAINT watch_logs_owner_work_key UNIQUE (id, user_id, work_id);
+    ADD CONSTRAINT watch_logs_owner_work_key UNIQUE (id, user_id, work_id),
+    ADD CONSTRAINT watch_logs_rating_key UNIQUE (id, user_id, work_id, stars);
 
 ALTER TABLE ratings
     ADD COLUMN watch_log_id integer,
-    ADD CONSTRAINT ratings_watch_log_fk FOREIGN KEY (watch_log_id, user_id, work_id)
-        REFERENCES watch_logs (id, user_id, work_id) ON DELETE CASCADE;
+    ADD CONSTRAINT ratings_watch_stars_fk
+        FOREIGN KEY (watch_log_id, user_id, work_id, stars)
+        REFERENCES watch_logs (id, user_id, work_id, stars) ON DELETE CASCADE
+        DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE reviews
     ADD COLUMN watch_log_id integer UNIQUE,

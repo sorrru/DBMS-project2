@@ -23,7 +23,11 @@ try {
             EXISTS (
               SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('imported_quotes')
               AND attname = 'stars' AND NOT attisdropped
-            ) AS quote_stars`,
+            ) AS quote_stars,
+            EXISTS (
+              SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('ratings')
+              AND conname = 'ratings_watch_stars_fk'
+            ) AS rating_source`,
   );
   if (!version.initialized) throw new Error("空库请先使用 npm run db:init");
 
@@ -37,6 +41,8 @@ try {
   if (!version.full_quotes) migrations.push("005_imported_quote_body.sql");
 
   if (!version.quote_stars) migrations.push("006_quote_stars.sql");
+
+  if (!version.rating_source) migrations.push("007_rating_source.sql");
 
   for (const file of migrations) {
     const sql = await readFile(

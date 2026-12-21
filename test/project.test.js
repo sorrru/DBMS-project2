@@ -1409,7 +1409,79 @@ test("千部演示库可重复运行，模拟短评覆盖全目录且独立于�
     reviews: 2000,
     coverage: 1000,
   });
+  // 不依赖统计视图，用原始评分独立计算每部电影的统计和全榜顺序。
+  const films = new Map();
+  for (const { id } of (await pool.query("SELECT id FROM works")).rows) {
+    films.set(id, { id, sum: 0, count: 0, bins: [0, 0, 0, 0, 0] });
+  }
+  const raw = await pool.query("SELECT work_id, stars FROM ratings");
+  for (const { work_id, stars } of raw.rows) {
+    const film = films.get(work_id);
+    film.sum += stars;
+    film.count++;
+    film.bins[stars - 1]++;
+  }
+  const stats = await pool.query("SELECT * FROM work_rating_stats");
+  assert.equal(stats.rowCount, films.size);
+  for (const row of stats.rows) {
+    const { sum, count, bins } = films.get(row.work_id);
+    assert.equal(row.rating_count, count);
+    assert.deepEqual(row.star_counts, bins);
+    // 用整数运算四舍五入到分，避免浮点数在半分处向下舍入。
+    const mean = count ? Math.floor((200 * sum + count) / (2 * count)) / 100 : null;
+    assert.equal(row.average_rating, mean);
+  }
+  const expected = [...films.values()]
+    .filter((film) => film.count)
+    .sort((a, b) =>
+      b.sum * a.count - a.sum * b.count || b.count - a.count || a.id - b.id,
+    );
+  const ranking = (await request("/ranking")).payload;
+  assert.deepEqual(ranking.map((r) => r.id), expected.map((r) => r.id));
+
   const result = (await request("/search?q=李沧东")).payload;
   assert.equal(result.items[0].type, "person");
   assert.ok(result.items.some((i) => i.title === "燃烧"));
+});
+
+test("评分与来源日记必须在提交时同星，独立评分不受限制", async () => {
+  const db = await pool.connect();
+  try {
+    const { rows: [user] } = await db.query(
+      "INSERT INTO users(username,password_hash,nickname) VALUES ('source_test','unused','来源测试') RETURNING id",
+    );
+    const { rows: [log] } = await db.query(
+      "INSERT INTO watch_logs(user_id,work_id,watched_on,stars) VALUES ($1,$2,current_date,5) RETURNING id",
+      [user.id, work.id],
+    );
+    await db.query(
+      "INSERT INTO ratings(user_id,work_id,watch_log_id,stars) VALUES ($1,$2,$3,5)",
+      [user.id, work.id, log.id],
+    );
+    const updateLog = "UPDATE watch_logs SET stars=$2 WHERE id=$1";
+    const updateRating = "UPDATE ratings SET stars=$2 WHERE watch_log_id=$1";
+    for (const [sql, stars] of [[updateRating, 1], [updateLog, null]]) {
+      await db.query("BEGIN");
+      await db.query(sql, [log.id, stars]);
+      await assert.rejects(db.query("COMMIT"), {
+        code: "23503",
+        constraint: "ratings_watch_stars_fk",
+      });
+    }
+    await db.query("BEGIN");
+    await db.query(updateLog, [log.id, 3]);
+    await db.query(updateRating, [log.id, 3]);
+    await db.query("COMMIT");
+    const result = await db.query(
+      "UPDATE ratings SET watch_log_id=NULL, stars=4 WHERE watch_log_id=$1 AND stars=3 RETURNING stars",
+      [log.id],
+    );
+    assert.equal(result.rows[0].stars, 4);
+    await db.query("DELETE FROM users WHERE id=$1", [user.id]);
+  } catch (err) {
+    await db.query("ROLLBACK");
+    throw err;
+  } finally {
+    db.release();
+  }
 });

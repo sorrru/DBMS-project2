@@ -49,13 +49,15 @@ npm start
 
 ## 数据采集
 
-本地启动可直接导入已清洗的 [200 部电影](data/movies.json)。片名、年代、导演、标签、初始评分和可用的榜单摘语来自 [豆瓣电影 Top 250](https://movie.douban.com/top250) 的前八个公开分页。每部电影至少有一条公开短评。
+默认导入共 1000 部豆瓣电影，包括 [200 部课程样本](data/movies.json) 和 [800 部扩展电影](data/extended.json)。课程样本的片名、年代、导演、标签、初始评分和可用的榜单摘语来自 [豆瓣电影 Top 250](https://movie.douban.com/top250) 的前八个公开分页。200 部课程样本均至少有一条公开短评。
 
 - 已浏览器核对的 10 部电影保留原有简介和两条短评。其余作品的简介从公开教育用 [Douban Movie Dataset（2025）](https://github.com/dengfuping/douban-movies-spider/blob/main/data/DATASET.md#license) 按作品 ID 匹配并保留简短节选。
 - [演职员补充快照](data/credit-snapshot.json)提取自同一数据集的 `douban_top250_movies.csv`。按豆瓣作品 ID 选取现有 200 部电影，只保存 `actors` 和 `screenwriters`，每部 4–5 位演员和 1 位编剧。`db:import` 自动合并原目录与快照，保留原导演。快照只提供姓名，现有中英对照名唯一时合并中文简称。同名人物需要来源人物 ID 才能可靠区分。
 - 2026-12-17 按影片和短评 ID 核对 210 条短评。60 条取自豆瓣电影公开短评页，150 条取自 [iphysresearch 历史快照](https://github.com/iphysresearch/TOP250movie_douban/tree/0c6734620ce3d06cddd46de5d48ffb7f79fb62ae/douban_movie/data)（[BSD 2-Clause，Copyright © 2018 土豆](data/LICENSE-TOP250movie_douban.txt)）。保留对应版本正文、原链接和段落，历史版本可能与当前页面不同。原链接可能因原站下架或访问限制而失效。短评和榜单摘语分别标为 `short_comment` 和 `top250_quote`。
-- 采集短评已取消 25 字截断。旧库先执行 `npm run db:migrate` 应用 005 和 006，再运行 `npm run db:import` 原位更新相同来源键的正文和已核实的作者星级，保留点赞。已有千部库也执行这两步，重复执行 db:scale 会跳过已经导入的模拟批次。
+- 采集短评已取消 25 字截断。旧库先执行 `npm run db:migrate` 应用待处理迁移，再运行 `npm run db:import` 原位更新相同来源键的正文和已核实的作者星级，保留点赞。原 200 部的库可执行同样的步骤原位扩充。作品 ID、现有用户行为和来源短评点赞会保留。
 - 清洗从榜单取首个发行年份并去掉地区或重映标记，将多标签、多人导演规范化。补充快照中只保留导入所需的简介、演职员和短评正文等字段。榜单排序和评分会变化，仓库文件保留采集日的值。
+- 额外 800 部取自 [Douban Movie Dataset (2025)](https://github.com/dengfuping/douban-movies-spider/blob/main/data/DATASET.md) 的 [全部电影 CSV](https://github.com/dengfuping/douban-movies-spider/blob/main/data/douban_all_movies.csv)。按评分人数降序取资料完整且不重复的条目，简介取短节选，保留原片链接。年份来自来源 release_date，可能是当地上映或重映年份。采集日记录项目获取快照的日期。该数据集用于教育与研究。可用 `python3 scripts/expand.py /path/to/douban_all_movies.csv` 从相同 SHA-256 的快照重建 [扩展目录](data/extended.json)。日常导入不需要 Python 或联网。
+- 扩展目录有 54 部从上述历史短评快照按豆瓣电影 ID 匹配到公开短评，保留评论链接和有明确记录的星级。其余 746 部暂缺真实短评。默认库全量共 378 条来源文本，其中 264 条公开短评覆盖 254 部电影，另有 114 条榜单摘语。可用 `python3 scripts/extract-extended-comments.py /path/to/pinned-archive.tar.gz` 重建 [扩展短评数据](data/extended-comments.json)。
 
 ```sh
 npm run data:collect
@@ -70,7 +72,7 @@ npm run db:import
 npm run data:collect -- /path/to/top250-pages YYYY-MM-DD /path/to/optional-details
 ```
 
-第三个参数可省略。详情文件命名为 `<豆瓣作品ID>.html`，短评文件命名为 `<豆瓣作品ID>-comments.html`。传入单个榜单 HTML 时，只重建原先的小样本，输出到 `data/movies-sample.json`。正式导入使用 `data/movies.json`。
+第三个参数可省略。详情文件命名为 `<豆瓣作品ID>.html`，短评文件命名为 `<豆瓣作品ID>-comments.html`。传入单个榜单 HTML 时，只重建原先的小样本，输出到 `data/movies-sample.json`。正式导入会同时读取基础目录、扩展目录和短评快照。
 
 ## 片单、观影统计和推荐
 
@@ -80,25 +82,15 @@ npm run data:collect -- /path/to/top250-pages YYYY-MM-DD /path/to/optional-detai
 - 在「我的记录」点击「观影统计与推荐」。看过的电影按作品去重，观影和重看次数取自日记，评分分布按每部电影的当前评分计算。可展开每月统计，点击常看的导演或演员查看作品。
 - 试给《星际穿越》打五星。推荐先看相似用户的高分支持人数，再按同导演、共同类型数、站内均分、评分人数和电影 ID 排序。无相似用户时仍能用内容匹配和站内高分推荐。没有候选时展示提示。
 
-## 千部电影演示库（可选）
+## 模拟用户和互动数据（可选）
 
-默认库保留 200 部逐片有豆瓣短评的课程样本。要检查组合搜索和协同推荐，在装好依赖且 PostgreSQL 容器运行时，另开终端，在项目根目录执行以下命令。首次创建库及建表，后续启动仅需设置连接和端口并运行 npm start。
+在目标数据库完成建表和 `npm run db:import` 后，执行：
 
 ```sh
-docker compose exec -T postgres createdb -U douban douban_scale
-export DATABASE_URL=postgres://douban:local_douban_dev@127.0.0.1:55432/douban_scale
-export PORT=3001
-npm run db:init
-npm run db:scale
-npm start
+npm run db:seed-simulated
 ```
 
-打开 [千部演示站](http://localhost:3001/#works)，原站继续使用 127.0.0.1，避免浏览器在同一主机的不同端口共享登录 Cookie。模拟账号 `sim_movie_001` 至 `sim_movie_100` 的本地演示密码是 `local-scale-2026`。脚本在一个事务内写入电影、账号和行为，重复运行识别已存在的模拟批次并跳过。脚本直接写入当前 DATABASE_URL 指定的库，模拟评分计入该库榜单，应与日常数据分开。
-
-- 搜“李沧东”看人物和《燃烧》，或不填关键词点「科幻」「豆瓣 8 分以上」。点击「更多类型和年份」可选年代、任意起止年份及最低分。多个类型必须同时满足。点 × 单独撤回，清除筛选保留搜索词。
-- 登录后打开「我的记录 → 观影统计与推荐」查看推荐理由。点击公开短评的作者或按 ID 搜索用户查看个人主页，包括公开评分、短评、片单和共同评分部数。
-- 额外 800 部取自 [Douban Movie Dataset (2025)](https://github.com/dengfuping/douban-movies-spider/blob/main/data/DATASET.md) 的 [全部电影 CSV](https://github.com/dengfuping/douban-movies-spider/blob/main/data/douban_all_movies.csv)。按评分人数降序取资料完整且不重复的条目，简介取短节选，保留原片链接。年份来自来源 release_date，可能是当地上映或重映年份。采集日记录项目获取快照的日期。该数据集用于教育与研究。可用 `python3 scripts/expand.py /path/to/douban_all_movies.csv` 从相同 SHA-256 的快照重建 [扩展目录](data/extended.json)。日常导入不需要 Python 或联网。
-- 新增电影没有导入豆瓣短评。每部电影由两位模拟用户各写一条标有「模拟短评」的站内示例。全部 100 个账号分 10 种类型偏好，各有 20 部交叉样本和 30 部偏好优先的电影。评分随来源均分、偏好和确定性扰动变化。账号、关注和片单均为模拟，不能据此判断真实用户偏好。
+脚本通过 `DATABASE_URL` 选择目标库，只写模拟账号及其行为。包含 100 个账号、5000 份观影评分和日记、2000 条标明「模拟短评」的站内短评、300 条关注及 50 个片单。账号为 `sim_movie_001` 至 `sim_movie_100`，演示密码为 `local-scale-2026`。整批写入使用事务，重复运行会跳过已存在的模拟批次。旧命令 `npm run db:scale` 仍可用于同一操作，也需先导入目录。模拟星级会进入目标库的站内榜单，可用独立演示数据库保存模拟行为。上文的双人课程演示脚本仍可单独运行。
 
 ## 测试
 

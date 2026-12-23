@@ -1,14 +1,8 @@
-import { readFile } from "node:fs/promises";
 import { createPool, transaction } from "../src/db.js";
-import { importCatalog } from "../src/import-movies.js";
 import { hashPassword, passwordMatches } from "../src/auth.js";
+import { readCatalog } from "./catalog-files.js";
 
-const read = async (name) =>
-  JSON.parse(
-    await readFile(new URL("../data/" + name + ".json", import.meta.url)),
-  );
-const movies = [...(await read("movies")), ...(await read("extended"))];
-const snapshot = await read("credit-snapshot");
+const { movies } = await readCatalog();
 const password = "local-scale-2026";
 const pool = createPool();
 
@@ -31,9 +25,15 @@ try {
       console.log("模拟账号已存在，跳过整批写入");
       return;
     }
-    if (new Set(movies.map((m) => m.sourceUrl)).size !== 1000)
-      throw new Error("电影来源有重复或缺失");
-    await importCatalog(db, movies, snapshot);
+    const sources = movies.map((movie) => movie.sourceUrl);
+    const { rowCount } = await db.query(
+      `SELECT ws.work_id FROM work_sources ws WHERE ws.source_url = ANY($1)
+       AND EXISTS (SELECT 1 FROM work_tags wt WHERE wt.work_id = ws.work_id)`,
+      [sources],
+    );
+    if (rowCount !== movies.length)
+      throw new Error("电影目录不完整，请先运行 npm run db:import");
+
     const genres = [
       "科幻",
       "爱情",
@@ -72,7 +72,7 @@ try {
       FROM unnest($1::text[]) WITH ORDINALITY src(url,ord)
       JOIN work_sources ws ON ws.source_url=src.url JOIN work_tags wt USING(work_id)
       JOIN tags t ON t.id=wt.tag_id GROUP BY ws.work_id,ord,ws.source_rating`,
-      [movies.map((w) => w.sourceUrl)],
+      [sources],
     );
     // Two disjoint rounds guarantee two example reviews per film.
     await db.query(`CREATE TEMP TABLE samples ON COMMIT DROP AS
@@ -109,7 +109,7 @@ try {
       SELECT id,wid FROM lists CROSS JOIN LATERAL
       (SELECT wid FROM samples WHERE uid=owner_id AND favorite ORDER BY stars DESC,pos LIMIT 5) top`);
     console.log(
-      "已导入 1000 部电影、100 个模拟账号、5000 份观影评分、2000 条模拟短评、300 条关注和 50 个片单",
+      "已导入 100 个模拟账号、5000 份观影评分、2000 条模拟短评、300 条关注和 50 个片单",
     );
   });
 } finally {

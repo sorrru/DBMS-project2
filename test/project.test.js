@@ -1380,12 +1380,39 @@ test("用户主页展示公开内容及共同评分数，不返回私人观影�
 test("千部演示库可重复运行，模拟短评覆盖全目录且独立于来源摘录", async () => {
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
-  const run = () =>
-    promisify(execFile)(process.execPath, ["scripts/seed-scale.js"], {
+  const run = (script) =>
+    promisify(execFile)(process.execPath, [`scripts/${script}.js`], {
       env: { ...process.env, DATABASE_URL: testConnection.href },
     });
-  await run();
-  assert.match((await run()).stdout, /跳过/);
+  const snapshot = async () => (await pool.query(`
+    SELECT
+      (SELECT jsonb_agg(to_jsonb(u) ORDER BY id) FROM users u) AS users,
+      (SELECT jsonb_agg(to_jsonb(r) ORDER BY user_id, work_id) FROM ratings r) AS ratings,
+      (SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM reviews r) AS reviews,
+      (SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM watch_logs l) AS logs,
+      (SELECT jsonb_agg(to_jsonb(l) ORDER BY quote_id, user_id) FROM imported_quote_likes l) AS likes
+  `)).rows[0];
+  const prior = await snapshot();
+  const { rows: originalWorks } = await pool.query(
+    "SELECT work_id, source_url FROM work_sources ORDER BY work_id",
+  );
+  await assert.rejects(run("seed-scale"), /电影目录不完整/);
+  await run("import");
+  await run("import");
+  assert.deepEqual(await snapshot(), prior);
+  assert.deepEqual((await pool.query(
+    "SELECT work_id, source_url FROM work_sources WHERE work_id = ANY($1) ORDER BY work_id",
+    [originalWorks.map((row) => row.work_id)],
+  )).rows, originalWorks);
+  const catalogCheck = await pool.query(`
+    SELECT count(DISTINCT s.work_id)::int AS films,
+           count(DISTINCT q.work_id)::int AS with_comments,
+           count(DISTINCT q.id)::int AS quotes
+    FROM work_sources s LEFT JOIN imported_quotes q USING (work_id)
+  `);
+  assert.deepEqual(catalogCheck.rows[0], { films: 1000, with_comments: 254, quotes: 378 });
+  await run("seed-scale");
+  assert.match((await run("seed-scale")).stdout, /跳过/);
   const {
     rows: [counts],
   } =
@@ -1405,7 +1432,7 @@ test("千部演示库可重复运行，模拟短评覆盖全目录且独立于�
     logs: 5000,
     follows: 300,
     lists: 50,
-    quotes: 324,
+    quotes: 378,
     reviews: 2000,
     coverage: 1000,
   });

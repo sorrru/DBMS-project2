@@ -1,4 +1,4 @@
-"""Build the optional demo catalog from the 2025 Douban Movie Dataset."""
+"""Build the extended movie catalog from the 2025 Douban Movie Dataset."""
 import csv
 import hashlib
 import json
